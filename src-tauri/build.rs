@@ -14,6 +14,8 @@ const COMMANDS: &[&str] = &[
     "follow",
     "stop_launches",
     "open_browser",
+    "servers",
+    "hide_names",
     "copy_from_accounts",
     "copy_api_password",
     "read_clipboard",

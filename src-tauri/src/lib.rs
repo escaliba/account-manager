@@ -16,9 +16,13 @@ mod prefs;
 mod queue;
 mod roblox;
 mod seal;
+mod session;
+mod signin;
 mod store;
 mod target;
+mod titles;
 mod vault;
+mod watch;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -34,8 +38,11 @@ use instance::Locks;
 use pictures::{Kind, Pictures};
 use prefs::{Game, Prefs, Saved, Settings};
 use queue::Queue;
-use roblox::Roblox;
+use roblox::{Roblox, ServerPage};
+use signin::SignInFiles;
 use store::{Account, Store};
+use target::{Destination, Target};
+use watch::{Busy, Live, Watch};
 
 #[derive(Serialize)]
 struct AccountView {
@@ -88,6 +95,7 @@ struct Status {
     api_port: Option<u16>,
     api_problem: Option<String>,
     has_password: bool,
+    live: HashMap<u64, Live>,
 }
 
 #[derive(Serialize)]
@@ -163,8 +171,10 @@ fn start(store: State<'_, Store>, prefs: State<'_, Prefs>, pictures: State<'_, P
 }
 
 #[tauri::command(async)]
-fn unlock(store: State<'_, Store>, password: String) -> Result<()> {
-    store.vault().unlock(&password)
+fn unlock(store: State<'_, Store>, watch: State<'_, Watch>, password: String) -> Result<()> {
+    store.vault().unlock(&password)?;
+    watch.look_soon();
+    Ok(())
 }
 
 #[tauri::command]
@@ -178,8 +188,12 @@ async fn lock<R: Runtime>(app: AppHandle<R>) -> Result<()> {
         }
     };
     let _ = timeout(Duration::from_secs(10), finished).await;
+    let watch = app.state::<Watch>();
+    let _paused = timeout(Duration::from_secs(10), watch.pause()).await;
     browser::close_all(&app);
-    app.state::<Store>().vault().lock()
+    app.state::<Store>().vault().lock()?;
+    watch.forget_presence();
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -195,12 +209,15 @@ fn list_accounts(store: State<'_, Store>) -> Result<Vec<AccountView>> {
 
 #[tauri::command]
 async fn add_account<R: Runtime>(app: AppHandle<R>) -> Result<AccountView> {
-    add::log_in(&app, None).await.map(AccountView::from)
+    let account = add::log_in(&app, None).await?;
+    app.state::<Watch>().look_soon();
+    Ok(account.into())
 }
 
 #[tauri::command]
 async fn import_accounts<R: Runtime>(app: AppHandle<R>, text: String) -> Result<Report> {
     let report = add::import(&app, &text).await?;
+    app.state::<Watch>().look_soon();
     Ok(Report {
         added: report.added.into_iter().map(AccountView::from).collect(),
         failed: report.failed,
@@ -242,6 +259,7 @@ fn copy_api_password(prefs: State<'_, Prefs>) -> Result<()> {
 fn read_clipboard() -> Option<String> {
     clipboard::read()
 }
+
 #[tauri::command]
 fn edit_account(
     store: State<'_, Store>,
@@ -282,13 +300,64 @@ async fn join<R: Runtime>(
     user_ids: Vec<u64>,
     place: String,
     job: String,
-) -> Result<()> {
-    actions::join(&app, &user_ids, &place, &job).await
+    shuffle: bool,
+    force: bool,
+) -> Result<Vec<Busy>> {
+    let (free, busy) = free_and_busy(&app, user_ids, force).await;
+    if !free.is_empty() {
+        actions::join(&app, &free, &place, &job, shuffle).await?;
+    }
+    Ok(busy)
 }
 
 #[tauri::command]
-async fn follow<R: Runtime>(app: AppHandle<R>, user_ids: Vec<u64>, username: String) -> Result<()> {
-    actions::follow(&app, &user_ids, &username).await
+async fn follow<R: Runtime>(
+    app: AppHandle<R>,
+    user_ids: Vec<u64>,
+    username: String,
+    force: bool,
+) -> Result<Vec<Busy>> {
+    let (free, busy) = free_and_busy(&app, user_ids, force).await;
+    if !free.is_empty() {
+        actions::follow(&app, &free, &username).await?;
+    }
+    Ok(busy)
+}
+
+async fn free_and_busy<R: Runtime>(
+    app: &AppHandle<R>,
+    user_ids: Vec<u64>,
+    force: bool,
+) -> (Vec<u64>, Vec<Busy>) {
+    if force {
+        return (user_ids, Vec::new());
+    }
+    let busy = watch::busy(app, &user_ids).await;
+    let free = user_ids
+        .into_iter()
+        .filter(|user_id| busy.iter().all(|it| it.user_id != *user_id))
+        .collect();
+    (free, busy)
+}
+
+#[tauri::command]
+async fn servers(
+    roblox: State<'_, Roblox>,
+    place: String,
+    fullest: bool,
+    cursor: Option<String>,
+) -> Result<ServerPage> {
+    match target::parse_place(&place)? {
+        Destination::Ready(Target::Place { place_id, .. }) => {
+            roblox.servers(place_id, fullest, cursor.as_deref()).await
+        }
+        _ => Err(Error::BadPlace),
+    }
+}
+
+#[tauri::command]
+fn hide_names(watch: State<'_, Watch>, hidden: bool) {
+    watch.hide_names(hidden);
 }
 
 #[tauri::command]
@@ -311,15 +380,20 @@ fn status(
     prefs: State<'_, Prefs>,
     api: State<'_, Api>,
     store: State<'_, Store>,
+    watch: State<'_, Watch>,
 ) -> Status {
     let settings = prefs.settings();
     Status {
         multi: settings.multi,
         ready: locks.set(settings.multi),
-        running: instance::players(),
+        running: instance::clients().len(),
         api_port: settings.api.then_some(settings.api_port),
         api_problem: api.problem(),
         has_password: store.vault().has_password(),
+        live: match store.vault().is_locked() {
+            true => HashMap::new(),
+            false => watch.live(settings.rejoin),
+        },
     }
 }
 
@@ -460,6 +534,8 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         follow,
         stop_launches,
         open_browser,
+        servers,
+        hide_names,
         status,
         settings,
         save_settings,
@@ -498,9 +574,12 @@ pub fn run() {
             app.manage(Store::open(folder.join("accounts.dat")));
             app.manage(Pictures::open(folder.join("pictures.dat")));
             app.manage(Api::default());
+            app.manage(SignInFiles::new(&actions::roblox_folder(&handle)?));
+            app.manage(Watch::default());
             let (queue, worker) = actions::queue(&handle);
             app.manage(queue);
             spawn(worker);
+            spawn(watch::run(handle.clone()));
             if let Some(window) = app.get_webview_window("main") {
                 // the page shows the window once it's drawn, this is for when it can't
                 spawn(async move {

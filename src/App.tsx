@@ -1,9 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AccountList } from "./AccountList";
+import { AccountList, describe } from "./AccountList";
 import {
   type Account,
   type Avatars,
+  type Busy,
   type Detail,
   type Game,
   type Games,
@@ -14,6 +15,7 @@ import {
   copyFromAccounts,
   editAccount,
   follow,
+  hideNames,
   join,
   listAccounts,
   loadGames,
@@ -39,6 +41,7 @@ import { Icon } from "./Icon";
 import { ImportPanel } from "./ImportPanel";
 import { LockScreen } from "./LockScreen";
 import { AccountMenu, type Point, type TextField, TextMenu } from "./Menu";
+import { ServersView } from "./ServersView";
 import { SettingsView } from "./SettingsView";
 import { TitleBar } from "./TitleBar";
 import { useStored } from "./useStored";
@@ -50,6 +53,11 @@ const PROBLEM_TIME = 12000;
 const LOOKUP_DELAY = 350;
 const CANCEL_DELAY = 400;
 const SECRETS: Detail[] = ["password", "login", "cookie"];
+
+interface Taken {
+  busy: Busy[];
+  force: () => void;
+}
 
 interface Notice {
   text: string;
@@ -65,11 +73,13 @@ export default function App() {
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [status, setStatus] = useState<Status | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [view, setView] = useState<"accounts" | "games" | "settings">("accounts");
+  const [view, setView] = useState<"accounts" | "games" | "servers" | "settings">("accounts");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useStored("sort", "custom");
   const [place, setPlace] = useStored("place-id");
   const [job, setJob] = useStored("job-id");
+  const [shuffle, setShuffle] = useStored("shuffle");
+  const [taken, setTaken] = useState<Taken | null>(null);
   const [username, setUsername] = useStored("follow-user");
   const [missing, setMissing] = useState<"place" | "username" | null>(null);
   const [info, setInfo] = useState<Game | null>(null);
@@ -219,6 +229,7 @@ export default function App() {
   const chosen = picked.length === 0 && accounts.length === 1 ? accounts : picked;
 
   const hidden = hide === "yes";
+  useEffect(() => void hideNames(hidden), [hidden]);
   const nameOf = useCallback(
     (account: Account) => {
       if (!hidden) return account.username;
@@ -230,7 +241,10 @@ export default function App() {
 
   const placeKey = info?.text ?? place.trim();
   const starred = games.favorites.some((game) => game.text === placeKey);
+  const live = status?.live ?? {};
   const serverLink = /privateServerLinkCode=|linkCode=|\/share/i.test(place);
+  const shuffling = shuffle === "yes" && !serverLink;
+  useEffect(() => setTaken(null), [place, job, shuffle, username, selected, stage]);
 
   const attempt = async (key: typeof busy, work: () => Promise<void>) => {
     setBusy(key);
@@ -244,17 +258,34 @@ export default function App() {
     }
   };
 
+  const send = (
+    key: "join" | "follow",
+    userIds: number[],
+    go: (userIds: number[], force: boolean) => Promise<Busy[]>,
+  ) => {
+    const run = (ids: number[], force: boolean) =>
+      attempt(key, async () => {
+        setTaken(null);
+        const busy = await go(ids, force);
+        if (busy.length === 0) return;
+        const left = busy.map((it) => it.user_id);
+        setTaken({ busy, force: () => void run(left, true) });
+      });
+    void run(userIds, false);
+  };
+
   const launch = (userIds: number[]) => {
     if (userIds.length === 0) return complain("Pick an account first");
-    if (!place.trim() && !job.includes("roblox.com/")) {
+    if (!place.trim() && (shuffling || !job.includes("roblox.com/"))) {
       setMissing("place");
       placeField.current?.focus();
       return;
     }
-    void attempt("join", async () => {
-      await join(userIds, place, serverLink ? "" : job);
+    send("join", userIds, async (ids, force) => {
+      const busy = await join(ids, place, serverLink || shuffling ? "" : job, shuffling, force);
       setGames(await loadGames());
       refreshGames().then(setGames, () => undefined);
+      return busy;
     });
   };
 
@@ -266,12 +297,8 @@ export default function App() {
       userField.current?.focus();
       return;
     }
-    void attempt("follow", () =>
-      follow(
-        chosen.map((account) => account.user_id),
-        username,
-      ),
-    );
+    const ids = chosen.map((account) => account.user_id);
+    send("follow", ids, (left, force) => follow(left, username, force));
   };
 
   const added = async (fresh: Account[]) => {
@@ -367,6 +394,19 @@ export default function App() {
     checkStatus();
   };
 
+  const question = (all: Busy[]) => {
+    const sure = all.filter((it) => it.sure);
+    const about = sure.length > 0 ? sure : all;
+    const first = accounts.find((account) => account.user_id === about[0].user_id);
+    const name = first ? nameOf(first) : "That account";
+    const many = about.length > 1;
+    const who = many ? `${name} and ${about.length - 1} more` : name;
+    if (sure.length === 0) return `Can't tell if ${who} ${many ? "are" : "is"} in a game right now.`;
+    const where = (!many && about[0].game) || "a game";
+    const rest = all.length > sure.length ? `, and ${all.length - sure.length} can't be checked` : "";
+    return `${who} ${many ? "are" : "is"} in ${where} elsewhere${rest}. Joining disconnects them.`;
+  };
+
   const message = (
     <p role="status" className={notice?.failed ? "failed" : undefined}>
       {notice?.text}
@@ -416,6 +456,20 @@ export default function App() {
               }}
               onClose={() => setView("accounts")}
             />
+          ) : view === "servers" ? (
+            <ServersView
+              place={place}
+              picked={shuffling ? "" : job}
+              whoIn={(jobId) =>
+                accounts.filter((it) => live[it.user_id]?.job_id === jobId).map(nameOf)
+              }
+              onPick={(jobId) => {
+                setJob(jobId);
+                setShuffle("");
+                setView("accounts");
+              }}
+              onClose={() => setView("accounts")}
+            />
           ) : (
             <div className="pane">
               <div className="tools">
@@ -441,6 +495,7 @@ export default function App() {
                 </select>
               </div>
               <AccountList
+                live={live}
                 groups={groups}
                 avatars={avatars}
                 progress={progress}
@@ -500,6 +555,7 @@ export default function App() {
                     onChange={(event) => {
                       setPlace(event.target.value);
                       setMissing(null);
+                      setView((now) => (now === "servers" ? "accounts" : now));
                     }}
                   />
                   <button
@@ -525,28 +581,70 @@ export default function App() {
                   Games
                 </button>
               </div>
-              <input
-                value={serverLink ? "" : job}
-                placeholder={serverLink ? "Private server" : "Job ID"}
-                aria-label="Job ID"
-                spellCheck={false}
-                disabled={serverLink}
-                onChange={(event) => setJob(event.target.value)}
-              />
               <div className="tools">
-                <button type="submit" className="main" disabled={busy === "join"}>
-                  {chosen.length > 1 ? `Join with ${chosen.length}` : "Join"}
-                </button>
-                {stoppable && (
+                <span className="starred">
+                  <input
+                    value={serverLink || shuffling ? "" : job}
+                    placeholder={
+                      serverLink ? "Private server" : shuffling ? "Random server" : "Job ID"
+                    }
+                    aria-label="Job ID"
+                    spellCheck={false}
+                    disabled={serverLink || shuffling}
+                    onChange={(event) => setJob(event.target.value)}
+                  />
                   <button
                     type="button"
-                    title="Cancel the accounts that haven't launched yet"
-                    onClick={() => void stopLaunches()}
+                    className="bare"
+                    aria-label="Random server"
+                    aria-pressed={shuffling}
+                    title={shuffling ? "Random server on" : "Random server for each account"}
+                    disabled={serverLink}
+                    onClick={() => setShuffle(shuffling ? "" : "yes")}
                   >
-                    Cancel
+                    <Icon name="shuffle" />
                   </button>
-                )}
+                </span>
+                <button
+                  type="button"
+                  aria-expanded={view === "servers"}
+                  disabled={serverLink || !place.trim()}
+                  onClick={() => setView((now) => (now === "servers" ? "accounts" : "servers"))}
+                >
+                  Servers
+                </button>
               </div>
+              {taken && (
+                <div className="taken">
+                  <p role="alert">{question(taken.busy)}</p>
+                  <div className="keys">
+                    <button type="button" onClick={() => setTaken(null)}>
+                      Don't join
+                    </button>
+                    <button type="button" className="final" onClick={taken.force}>
+                      Join anyway
+                    </button>
+                  </div>
+                </div>
+              )}
+              {(!taken || stoppable) && (
+                <div className="tools">
+                  {!taken && (
+                    <button type="submit" className="main" disabled={busy === "join"}>
+                      {chosen.length > 1 ? `Join with ${chosen.length}` : "Join"}
+                    </button>
+                  )}
+                  {stoppable && (
+                    <button
+                      type="button"
+                      title="Cancel the accounts that haven't launched yet"
+                      onClick={() => void stopLaunches()}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              )}
             </form>
             <form className="tools" onSubmit={submitFollow}>
               <input
@@ -567,6 +665,7 @@ export default function App() {
             </form>
             <Details
               accounts={picked}
+              doing={picked.length === 1 ? describe(live[picked[0].user_id]) : null}
               groups={groupNames}
               nameOf={nameOf}
               onEdit={edit}

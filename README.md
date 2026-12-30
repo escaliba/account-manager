@@ -3,7 +3,10 @@
 A personal Roblox account manager for Windows, built with Tauri 2, Rust and React.
 
 - Several accounts at once, launched in the background, with rate limits waited out
-- Join by place, job ID, private server link or username
+- Join by place, job ID, private server link or username, pick from the server list or get a random server per account
+- Shows which accounts are online or in a game, and asks before joining with one that's in a game on another PC
+- Optional auto rejoin after a lost connection, never after a kick or when the account was opened elsewhere
+- Windows named after their account, and shared sign-in files held so teleports don't fail with error 773
 - Groups, descriptions, favorite games and a browser window per account
 - Bulk import of cookies and `user:pass` lines
 - Local API on port 7963 with the same method names as Roblox Account Manager

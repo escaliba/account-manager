@@ -138,6 +138,13 @@ impl Queue {
             .is_empty()
     }
 
+    pub fn has(&self, user_id: u64) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&user_id)
+    }
+
     pub fn stop(&self) {
         self.round.send_modify(|round| *round += 1);
     }
@@ -235,7 +242,7 @@ mod tests {
     async fn stop_clears_the_queue_and_new_launches_still_work() {
         let (queue, log) = start(8, |_, _| Ok(None));
         queue.add(&[1, 2, 3], &Target::User(9));
-        assert!(queue.is_busy());
+        assert!(queue.is_busy() && queue.has(3) && !queue.has(9));
         sleep(Duration::from_secs(2)).await;
         queue.stop();
         sleep(Duration::from_secs(1)).await;

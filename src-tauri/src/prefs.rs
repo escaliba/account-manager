@@ -16,6 +16,8 @@ const DAYS_KEPT: usize = 7;
 pub struct Settings {
     pub multi: bool,
     pub close_old: bool,
+    pub rejoin: bool,
+    pub name_windows: bool,
     pub save_passwords: bool,
     pub async_launch: bool,
     pub delay: u16,
@@ -34,6 +36,8 @@ impl Default for Settings {
         Self {
             multi: true,
             close_old: true,
+            rejoin: false,
+            name_windows: true,
             save_passwords: true,
             async_launch: true,
             delay: 8,

@@ -1,22 +1,31 @@
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, UNICODE_STRING,
+    CloseHandle, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, HANDLE, UNICODE_STRING,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    CreateMutexW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    CreateMutexW, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
 use windows::core::{HSTRING, Owned};
 
 const LOCKS: [&str; 2] = ["ROBLOX_singletonMutex", "ROBLOX_singletonEvent"];
 const PLAYER: &str = "RobloxPlayerBeta.exe";
 const CLOSING_TIME_MS: u32 = 5000;
+const FROM_1601_TO_1970: Duration = Duration::from_secs(11_644_473_600);
+
+#[derive(Clone)]
+pub struct Client {
+    pub process_id: u32,
+    pub tracker_id: u64,
+    pub started: SystemTime,
+}
 
 pub struct Locks(Sender<(bool, Sender<bool>)>);
 
@@ -59,8 +68,21 @@ fn claim(name: &str) -> Option<Owned<HANDLE>> {
     }
 }
 
-pub fn players() -> usize {
-    running(PLAYER).len()
+pub fn clients() -> Vec<Client> {
+    clients_named(PLAYER)
+}
+
+fn clients_named(name: &str) -> Vec<Client> {
+    running(name)
+        .into_iter()
+        .filter_map(|process_id| {
+            Some(Client {
+                process_id,
+                tracker_id: tracker_of(&command_line(process_id)?)?,
+                started: started(process_id)?,
+            })
+        })
+        .collect()
 }
 
 pub fn close(tracker_id: u64) -> usize {
@@ -68,18 +90,33 @@ pub fn close(tracker_id: u64) -> usize {
 }
 
 fn close_named(name: &str, tracker_id: u64) -> usize {
-    running(name)
-        .into_iter()
-        .filter(|&id| command_line(id).is_some_and(|text| is_for(&text, tracker_id)))
-        .filter(|&id| end(id).is_ok())
+    clients_named(name)
+        .iter()
+        .filter(|client| client.tracker_id == tracker_id)
+        .filter(|client| end(client.process_id).is_ok())
         .count()
 }
 
-fn is_for(command_line: &str, tracker_id: u64) -> bool {
-    command_line.split('+').any(|part| {
-        part.strip_prefix("browsertrackerid:")
-            .is_some_and(|id| id.trim_end_matches('"').parse() == Ok(tracker_id))
-    })
+fn tracker_of(command_line: &str) -> Option<u64> {
+    command_line
+        .split('+')
+        .find_map(|part| part.strip_prefix("browsertrackerid:"))?
+        .trim_end_matches('"')
+        .parse()
+        .ok()
+}
+
+fn started(process_id: u32) -> Option<SystemTime> {
+    let mut times = [FILETIME::default(); 4];
+    let [created, exited, kernel, user] = &mut times;
+    unsafe {
+        let access = PROCESS_QUERY_LIMITED_INFORMATION;
+        let process = Owned::new(OpenProcess(access, false, process_id).ok()?);
+        GetProcessTimes(*process, created, exited, kernel, user).ok()?;
+    }
+    let ticks = u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime);
+    let since_1601 = Duration::from_micros(ticks / 10);
+    Some(SystemTime::UNIX_EPOCH + since_1601.checked_sub(FROM_1601_TO_1970)?)
 }
 
 fn end(process_id: u32) -> windows::core::Result<()> {
@@ -203,6 +240,14 @@ mod tests {
                 .spawn()
                 .unwrap()
         });
+        let age = clients_named("cmd.exe")
+            .iter()
+            .find(|client| client.tracker_id == wanted)
+            .map(|client| client.started.elapsed().unwrap_or_default());
+        assert!(
+            age.is_some_and(|age| age < Duration::from_secs(20)),
+            "{age:?}"
+        );
         assert_eq!(close_named("cmd.exe", wanted), 1);
         assert!(clients[0].wait().is_ok());
         assert!(clients[1].try_wait().unwrap().is_none());
@@ -214,9 +259,10 @@ mod tests {
     #[test]
     fn reads_the_account_out_of_a_launch_command() {
         let command = r#""C:\RobloxPlayerBeta.exe" roblox-player:1+launchmode:play+browsertrackerid:827400321351+robloxLocale:en_us"#;
-        assert!(is_for(command, 827400321351));
-        assert!(!is_for(command, 82740032135));
-        assert!(!is_for("RobloxPlayerBeta.exe --app", 827400321351));
+        assert_eq!(tracker_of(command), Some(827400321351));
+        let last = r#""C:\RobloxPlayerBeta.exe" roblox-player:1+browsertrackerid:42""#;
+        assert_eq!(tracker_of(last), Some(42));
+        assert_eq!(tracker_of("RobloxPlayerBeta.exe --app"), None);
     }
 
     #[test]

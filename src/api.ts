@@ -46,11 +46,35 @@ export interface Status {
   api_port: number | null;
   api_problem: string | null;
   has_password: boolean;
+  live: Record<string, Live>;
+}
+
+export interface Live {
+  state: "unknown" | "offline" | "online" | "playing" | "studio";
+  game: string | null;
+  job_id: string | null;
+  here: boolean;
+  note: string | null;
+}
+
+export interface Busy {
+  user_id: number;
+  game: string | null;
+  sure: boolean;
+}
+
+export interface Server {
+  job_id: string;
+  playing: number;
+  most: number;
+  ping: number | null;
 }
 
 export interface Settings {
   multi: boolean;
   close_old: boolean;
+  rejoin: boolean;
+  name_windows: boolean;
   save_passwords: boolean;
   async_launch: boolean;
   delay: number;
@@ -89,10 +113,18 @@ export const moveAccounts = (userIds: number[], group: string, before: number | 
   invoke<void>("move_accounts", { userIds, group, before });
 export const removeAccounts = (userIds: number[]) => invoke<void>("remove_accounts", { userIds });
 
-export const join = (userIds: number[], place: string, job: string) =>
-  invoke<void>("join", { userIds, place, job });
-export const follow = (userIds: number[], username: string) =>
-  invoke<void>("follow", { userIds, username });
+export const join = (
+  userIds: number[],
+  place: string,
+  job: string,
+  shuffle: boolean,
+  force: boolean,
+) => invoke<Busy[]>("join", { userIds, place, job, shuffle, force });
+export const follow = (userIds: number[], username: string, force: boolean) =>
+  invoke<Busy[]>("follow", { userIds, username, force });
+export const loadServers = (place: string, fullest: boolean, cursor: string | null) =>
+  invoke<{ servers: Server[]; next: string | null }>("servers", { place, fullest, cursor });
+export const hideNames = (hidden: boolean) => invoke<void>("hide_names", { hidden });
 export const stopLaunches = () => invoke<void>("stop_launches");
 export const openBrowser = (userIds: number[]) => invoke<void>("open_browser", { userIds });
 

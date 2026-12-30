@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use reqwest::header::{COOKIE, HeaderMap, REFERER, RETRY_AFTER, SET_COOKIE};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 use url::Url;
@@ -24,7 +24,9 @@ const GAMES_URL: &str = "https://games.roblox.com/v1/games";
 const AVATAR_URL: &str = "https://thumbnails.roblox.com/v1/users/avatar-headshot";
 const ICON_URL: &str = "https://thumbnails.roblox.com/v1/places/gameicons";
 const IDS_PER_REQUEST: usize = 50;
+const ONLINE: u8 = 1;
 const IN_GAME: u8 = 2;
+const IN_STUDIO: u8 = 3;
 const LARGEST_PICTURE: u64 = 256 * 1024;
 const DRAWING_WAITS: [Duration; 3] = [
     Duration::ZERO,
@@ -141,10 +143,52 @@ struct Presences {
     user_presences: Vec<Presence>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Presence {
-    user_presence_type: u8,
+#[derive(Clone, Debug, Deserialize)]
+pub struct Presence {
+    #[serde(rename = "userPresenceType")]
+    pub kind: u8,
+    #[serde(rename = "lastLocation", default)]
+    pub last_location: String,
+    #[serde(rename = "gameId", default)]
+    pub job_id: Option<String>,
+}
+
+impl Presence {
+    pub fn is_online(&self) -> bool {
+        self.kind == ONLINE
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.kind == IN_GAME
+    }
+
+    pub fn in_studio(&self) -> bool {
+        self.kind == IN_STUDIO
+    }
+
+    pub fn game(&self) -> Option<String> {
+        (!self.last_location.is_empty()).then(|| self.last_location.clone())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Server {
+    #[serde(rename(deserialize = "id"))]
+    pub job_id: String,
+    #[serde(default)]
+    pub playing: u32,
+    #[serde(rename(deserialize = "maxPlayers"), default)]
+    pub most: u32,
+    #[serde(default)]
+    pub ping: Option<f64>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ServerPage {
+    #[serde(rename(deserialize = "data"))]
+    pub servers: Vec<Server>,
+    #[serde(rename(deserialize = "nextPageCursor"))]
+    pub next: Option<String>,
 }
 
 impl Roblox {
@@ -181,16 +225,37 @@ impl Roblox {
             .ok_or_else(|| Error::UnknownUser(username.to_owned()))
     }
 
-    pub async fn in_game(&self, cookie: &mut String, user_id: u64) -> Result<bool> {
+    pub async fn servers(
+        &self,
+        place_id: u64,
+        fullest: bool,
+        cursor: Option<&str>,
+    ) -> Result<ServerPage> {
+        let order = if fullest { "Desc" } else { "Asc" };
+        let url = format!("{GAMES_URL}/{place_id}/servers/Public");
+        let mut query = vec![
+            ("sortOrder", order),
+            ("excludeFullGames", "true"),
+            ("limit", "100"),
+        ];
+        query.extend(cursor.map(|cursor| ("cursor", cursor)));
+        let request = self.client.get(address(&url, &query));
+        let mut page: ServerPage = self.read(request, "loading servers").await?;
+        page.servers.retain(|server| is_job_id(&server.job_id));
+        Ok(page)
+    }
+
+    pub async fn presence(&self, cookie: &mut String, user_id: u64) -> Result<Presence> {
         let body = json!({ "userIds": [user_id] });
         let response = self
             .post(PRESENCE_URL, cookie, &body, "checking where they are")
             .await?;
         let found: Presences = response.json().await?;
-        Ok(found
+        found
             .user_presences
-            .iter()
-            .any(|presence| presence.user_presence_type == IN_GAME))
+            .into_iter()
+            .next()
+            .ok_or(Error::NoPresence)
     }
 
     pub async fn ticket(&self, cookie: &mut String) -> Result<String> {
@@ -581,6 +646,34 @@ mod tests {
         assert!(found.unwrap().iter().any(|it| it.place_id == 3016661674));
     }
 
+    #[test]
+    fn reads_what_roblox_says_an_account_is_doing() {
+        let reply = json!({ "userPresences": [
+            { "userPresenceType": 2, "lastLocation": "Crossroads", "placeId": 1818, "rootPlaceId": 1818,
+              "gameId": "0f7d2691-d8c3-4f57-9dad-5a61e875c45b", "universeId": 13058, "userId": 1 },
+            { "userPresenceType": 0, "lastLocation": "", "placeId": null, "rootPlaceId": null,
+              "gameId": null, "universeId": null, "userId": 2 }
+        ] });
+        let found: Presences = serde_json::from_value(reply).unwrap();
+        let [playing, offline] = &found.user_presences[..] else {
+            panic!()
+        };
+        assert!(playing.is_playing() && playing.job_id.is_some());
+        assert_eq!(playing.game().as_deref(), Some("Crossroads"));
+        assert!(!offline.is_playing() && !offline.is_online());
+        assert_eq!(offline.game(), None);
+    }
+
+    #[tokio::test]
+    #[ignore = "talks to Roblox"]
+    async fn live_servers_come_sorted_and_with_room() {
+        let roblox = Roblox::new().unwrap();
+        let page = roblox.servers(1818, true, None).await.unwrap();
+        assert!(!page.servers.is_empty());
+        assert!(page.servers.iter().all(|it| it.playing < it.most));
+        assert!(page.servers.is_sorted_by(|a, b| a.playing >= b.playing));
+    }
+
     #[tokio::test]
     #[ignore = "talks to Roblox"]
     async fn live_unknown_names_and_places_are_not_found() {
@@ -602,5 +695,7 @@ mod tests {
         assert!(matches!(ticket, Err(Error::SignedOut)), "{ticket:?}");
         let share = roblox.open_share(&mut cookie, "abc", Share::Server).await;
         assert!(matches!(share, Err(Error::SignedOut)), "{share:?}");
+        let presence = roblox.presence(&mut cookie, 1).await;
+        assert!(matches!(presence, Err(Error::SignedOut)), "{presence:?}");
     }
 }

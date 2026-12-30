@@ -170,7 +170,7 @@ ul:focus-visible,
   color: #fff;
 }
 
-.star[aria-pressed="true"] {
+.bare[aria-pressed="true"] {
   color: #fff;
 }
 
@@ -229,6 +229,10 @@ select {
 select::picker-icon {
   color: var(--dim);
   font-size: 8px;
+}
+
+select.wide {
+  flex: 1;
 }
 
 ::picker(select) {
@@ -312,6 +316,28 @@ main {
 
 .side h2 {
   overflow-wrap: anywhere;
+}
+
+.details h2 {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.details h2 span {
+  color: var(--text);
+  text-align: right;
+}
+
+.taken {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.taken p {
+  font-size: 13px;
+  user-select: text;
 }
 
 .details {
@@ -471,6 +497,32 @@ h3 {
   font-size: 11px;
 }
 
+.photo {
+  position: relative;
+}
+
+.dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--deep);
+  border-radius: 50%;
+}
+
+.dot.playing {
+  background: #2fc272;
+}
+
+.dot.online {
+  background: #3f9fe0;
+}
+
+.dot.studio {
+  background: #8f7bea;
+}
+
 .face img {
   width: 100%;
   height: 100%;
@@ -530,6 +582,22 @@ h3 {
 
 .game b {
   color: var(--dim);
+}
+
+.game.server {
+  grid-template-columns: 62px minmax(0, 1fr) auto;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.picked {
+  background: rgb(255 255 255 / 8%);
+}
+
+.games .more {
+  justify-content: center;
+  padding: 6px;
+  border: 0;
 }
 
 .rename {
@@ -631,14 +699,13 @@ h3 {
 
 .settings {
   grid-template-columns: 1fr 1fr;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: 1fr auto;
   gap: 12px 36px;
   overflow-y: auto;
 }
 
-.settings section:nth-of-type(2) {
-  grid-row: 1 / 3;
-  grid-column: 2;
+.settings section + section {
+  margin-top: 12px;
 }
 
 .settings h2 {
@@ -708,7 +775,6 @@ h3 {
 }
 
 .back {
-  grid-row: 3;
   justify-self: start;
   width: 72px;
 }

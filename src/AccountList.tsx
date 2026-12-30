@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
-import type { Account, Avatars, Progress } from "./api";
+import type { Account, Avatars, Live, Progress } from "./api";
 import type { Group } from "./arrange";
 import { Icon } from "./Icon";
 import type { Point } from "./Menu";
@@ -14,7 +14,25 @@ const STATES: Record<Progress["state"], string> = {
   stopped: "Stopped",
 };
 
+const DOING: Record<Live["state"], string> = {
+  unknown: "Status unknown",
+  offline: "Offline",
+  online: "Online",
+  playing: "Playing",
+  studio: "In Studio",
+};
+
+const DOTS: Live["state"][] = ["online", "playing", "studio"];
+
+export function describe(live: Live | undefined): string | null {
+  if (!live) return null;
+  const doing = DOING[live.state];
+  if (live.state !== "playing") return doing;
+  return `${live.game ?? doing}${live.here ? "" : ", elsewhere"}`;
+}
+
 interface Props {
+  live: Record<string, Live>;
   groups: Group[];
   avatars: Avatars;
   progress: Record<number, Progress>;
@@ -35,7 +53,7 @@ interface Drop {
 }
 
 export function AccountList(props: Props) {
-  const { groups, avatars, progress, selected, searching, hidden, nameOf, empty } = props;
+  const { live, groups, avatars, progress, selected, searching, hidden, nameOf, empty } = props;
   const { onSelect, onLaunch, onMove, onMenu } = props;
   const [folded, setFolded] = useStored("folded-groups", "[]");
   const [drop, setDrop] = useState<Drop | null>(null);
@@ -109,6 +127,8 @@ export function AccountList(props: Props) {
   const row = (account: Account) => {
     const id = account.user_id;
     const now = progress[id];
+    const doing = live[id];
+    const problem = (now?.state === "failed" && now.message) || (!now && doing?.note);
     const marks = [
       now?.state === "launching" && "launching",
       drop?.before === id && drop.group === account.group && "drop",
@@ -120,7 +140,7 @@ export function AccountList(props: Props) {
         role="option"
         aria-selected={selected.has(id)}
         className={marks.join(" ") || undefined}
-        title={hidden ? undefined : account.display_name}
+        title={describe(doing) ?? undefined}
         draggable
         onDragStart={(event) => {
           dragged.current = selected.has(id) ? visible.filter((it) => selected.has(it)) : [id];
@@ -141,11 +161,16 @@ export function AccountList(props: Props) {
           onMenu({ x: event.clientX, y: event.clientY });
         }}
       >
-        <span className="face">
-          {avatars[id] ? (
-            <img src={avatars[id]} alt="" draggable={false} />
-          ) : (
-            nameOf(account).charAt(0).toUpperCase()
+        <span className="photo">
+          <span className="face">
+            {avatars[id] ? (
+              <img src={avatars[id]} alt="" draggable={false} />
+            ) : (
+              nameOf(account).charAt(0).toUpperCase()
+            )}
+          </span>
+          {doing && DOTS.includes(doing.state) && (
+            <span className={`dot ${doing.state}`} role="img" aria-label={DOING[doing.state]} />
           )}
         </span>
         <span className="who">
@@ -153,10 +178,10 @@ export function AccountList(props: Props) {
           {!hidden && account.alias && <i>{account.alias}</i>}
         </span>
         <span className="note">
-          {now && (
-            <span className={now.state === "failed" ? "failed" : undefined}>
-              {(now.state === "failed" && now.message) || STATES[now.state]}
-            </span>
+          {problem ? (
+            <span className="failed">{problem}</span>
+          ) : (
+            now && <span>{STATES[now.state]}</span>
           )}
           {(!now || now.state === "failed") && account.description}
         </span>

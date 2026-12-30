@@ -215,7 +215,8 @@ async fn answer<R: Runtime>(
                 };
                 actions::enqueue(app, &[account.user_id], &target)?;
             } else {
-                actions::join(app, &[account.user_id], &place_id.to_string(), job).await?;
+                let place = place_id.to_string();
+                actions::join(app, &[account.user_id], &place, job, false).await?;
             }
             done(format!("Launched {name} to {place_id}"))
         }

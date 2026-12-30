@@ -103,6 +103,8 @@ export function SettingsView(props: Props) {
         <h2>Launching</h2>
         {toggle("multi", "Multi accounts")}
         {toggle("close_old", "Prevent duplicate instances")}
+        {toggle("rejoin", "Auto rejoin after a disconnect")}
+        {toggle("name_windows", "Name windows after accounts")}
         {toggle(
           "async_launch",
           <>
@@ -114,67 +116,69 @@ export function SettingsView(props: Props) {
         )}
         {toggle("limit_fps", "FPS cap", false, number("fps", "FPS", !settings.limit_fps))}
       </section>
-      <section>
-        <h2>Local API</h2>
-        {toggle(
-          "api",
-          <>
-            Web server<i>port</i>
-          </>,
-          false,
-          number("api_port", "Port"),
-        )}
-        <div className="row wide">
-          <label htmlFor="api_password">Password</label>
-          <span className="starred">
-            <input
-              key={settings.api_password}
-              id="api_password"
-              className={hidden ? "masked" : undefined}
-              defaultValue={settings.api_password}
-              spellCheck={false}
-              onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
-              onBlur={(event) => {
-                const text = event.target.value.trim();
-                if (text !== settings.api_password) void change({ api_password: text });
+      <div>
+        <section>
+          <h2>Local API</h2>
+          {toggle(
+            "api",
+            <>
+              Web server<i>port</i>
+            </>,
+            false,
+            number("api_port", "Port"),
+          )}
+          <div className="row wide">
+            <label htmlFor="api_password">Password</label>
+            <span className="starred">
+              <input
+                key={settings.api_password}
+                id="api_password"
+                className={hidden ? "masked" : undefined}
+                defaultValue={settings.api_password}
+                spellCheck={false}
+                onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+                onBlur={(event) => {
+                  const text = event.target.value.trim();
+                  if (text !== settings.api_password) void change({ api_password: text });
+                }}
+              />
+              <button
+                type="button"
+                className="bare"
+                aria-label="Copy password"
+                title="Copy"
+                onClick={() => void copy()}
+              >
+                <Icon name={copied ? "check" : "copy"} />
+              </button>
+            </span>
+          </div>
+          {toggle("api_accounts", "Can list accounts", !settings.api)}
+          {toggle("api_launch", "Can launch accounts", !settings.api)}
+          {toggle("api_edit", "Can edit descriptions", !settings.api)}
+          {problem && <p className="failed">{problem}</p>}
+        </section>
+        <section>
+          <h2>Security</h2>
+          {toggle("save_passwords", "Save passwords on log in")}
+          <div className="row wide">
+            <span>App password</span>
+            <button type="button" aria-expanded={changing} onClick={() => setChanging(!changing)}>
+              {changing ? "Cancel" : hasPassword ? "Change" : "Set"}
+            </button>
+          </div>
+          {changing && (
+            <PasswordForm
+              hasPassword={hasPassword}
+              onError={onError}
+              onDone={() => {
+                setChanging(false);
+                onSaved();
               }}
             />
-            <button
-              type="button"
-              className="bare"
-              aria-label="Copy password"
-              title="Copy"
-              onClick={() => void copy()}
-            >
-              <Icon name={copied ? "check" : "copy"} />
-            </button>
-          </span>
-        </div>
-        {toggle("api_accounts", "Can list accounts", !settings.api)}
-        {toggle("api_launch", "Can launch accounts", !settings.api)}
-        {toggle("api_edit", "Can edit descriptions", !settings.api)}
-        {problem && <p className="failed">{problem}</p>}
-      </section>
-      <section>
-        <h2>Security</h2>
-        {toggle("save_passwords", "Save passwords on log in")}
-        <div className="row wide">
-          <span>App password</span>
-          <button type="button" aria-expanded={changing} onClick={() => setChanging(!changing)}>
-            {changing ? "Cancel" : hasPassword ? "Change" : "Set"}
-          </button>
-        </div>
-        {changing && (
-          <PasswordForm
-            hasPassword={hasPassword}
-            onError={onError}
-            onDone={() => {
-              setChanging(false);
-              onSaved();
-            }}
-          />
-        )}
-      </section>
+          )}
+        </section>
+      </div>
       <button type="button" className="back" onClick={onClose}>
         Back
       </button>

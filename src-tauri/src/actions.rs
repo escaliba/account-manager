@@ -1,24 +1,29 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use rand::seq::SliceRandom;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::error::{Error, Result};
 use crate::instance::Locks;
 use crate::prefs::{Game, Prefs};
 use crate::queue::Queue;
-use crate::roblox::Roblox;
+use crate::roblox::{Roblox, Server};
+use crate::signin::SignInFiles;
 use crate::store::{Account, Store};
 use crate::target::{self, Destination, Target};
+use crate::watch::Watch;
 use crate::{fps, instance, launch};
 
 const ASYNC_GAP: Duration = Duration::from_secs(1);
+const SHUFFLE_PAGES: usize = 3;
 
 pub async fn join<R: Runtime>(
     app: &AppHandle<R>,
     user_ids: &[u64],
     place: &str,
     job: &str,
+    shuffle: bool,
 ) -> Result<()> {
     let first = app
         .state::<Store>()
@@ -38,9 +43,48 @@ pub async fn join<R: Runtime>(
     } else {
         place
     };
-    enqueue(app, user_ids, &target)?;
+    match target {
+        Target::Place {
+            place_id,
+            job_id: None,
+        } if shuffle => {
+            let servers = open_servers(app, place_id).await?;
+            for (user_id, job_id) in user_ids.iter().zip(picks(servers, user_ids.len())) {
+                enqueue(app, &[*user_id], &Target::Place { place_id, job_id })?;
+            }
+        }
+        target => enqueue(app, user_ids, &target)?,
+    }
     let _ = app.state::<Prefs>().remember(link);
     Ok(())
+}
+
+async fn open_servers<R: Runtime>(app: &AppHandle<R>, place_id: u64) -> Result<Vec<Server>> {
+    let roblox = app.state::<Roblox>();
+    let mut servers = Vec::new();
+    let mut cursor = None;
+    for _ in 0..SHUFFLE_PAGES {
+        let page = roblox.servers(place_id, true, cursor.as_deref()).await?;
+        servers.extend(page.servers);
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    Ok(servers)
+}
+
+fn picks(mut servers: Vec<Server>, count: usize) -> Vec<Option<String>> {
+    // the list is a little old, so a server with one slot left is often full by now
+    if servers.iter().any(|it| it.playing + 1 < it.most) {
+        servers.retain(|it| it.playing + 1 < it.most);
+    }
+    servers.shuffle(&mut rand::rng());
+    let ids: Vec<String> = servers.into_iter().map(|it| it.job_id).collect();
+    match ids.is_empty() {
+        true => vec![None; count],
+        false => ids.into_iter().cycle().take(count).map(Some).collect(),
+    }
 }
 
 pub async fn follow<R: Runtime>(
@@ -55,9 +99,9 @@ pub async fn follow<R: Runtime>(
     let roblox = app.state::<Roblox>();
     let user_id = roblox.user_id(username).await?;
     let mut cookie = first.cookie.clone();
-    let in_game = roblox.in_game(&mut cookie, user_id).await;
+    let presence = roblox.presence(&mut cookie, user_id).await;
     keep_cookie(app, &first, cookie)?;
-    if matches!(in_game, Ok(false)) {
+    if presence.is_ok_and(|presence| !presence.is_playing()) {
         return Err(Error::NotInGame(username.to_owned()));
     }
     enqueue(app, user_ids, &Target::User(user_id))
@@ -67,6 +111,7 @@ pub fn enqueue<R: Runtime>(app: &AppHandle<R>, user_ids: &[u64], target: &Target
     if !launch::installed() {
         return Err(Error::RobloxMissing);
     }
+    app.state::<Watch>().wants(user_ids, target);
     app.state::<Queue>().add(user_ids, target);
     Ok(())
 }
@@ -102,10 +147,14 @@ async fn launch<R: Runtime>(
     keep_cookie(&app, &account, cookie)?;
     let ticket = ticket?;
 
+    let watch = app.state::<Watch>();
+    watch.launching();
+    app.state::<SignInFiles>().hold(settings.multi);
+    let close_old = settings.close_old || watch.is_dropped(user_id);
     let folder = roblox_folder(&app)?;
     let limit = settings.limit_fps.then_some(settings.fps);
     let started = tauri::async_runtime::spawn_blocking(move || {
-        if settings.close_old {
+        if close_old {
             instance::close(account.tracker_id);
         }
         let fps = limit.map(|cap| fps::apply(&folder, cap));
@@ -120,7 +169,11 @@ async fn launch<R: Runtime>(
     })
 }
 
-fn roblox_folder<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
+pub fn roblox_folder<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(folder) = std::env::var_os("CHECK_ROBLOX_FOLDER") {
+        return Ok(folder.into());
+    }
     Ok(app.path().local_data_dir()?.join("Roblox"))
 }
 
@@ -131,12 +184,19 @@ fn now() -> u64 {
         .unwrap_or_default()
 }
 
-fn keep_cookie<R: Runtime>(app: &AppHandle<R>, account: &Account, cookie: String) -> Result<()> {
+pub fn keep_cookie<R: Runtime>(
+    app: &AppHandle<R>,
+    account: &Account,
+    cookie: String,
+) -> Result<()> {
     if cookie == account.cookie {
         return Ok(());
     }
-    app.state::<Store>()
-        .edit(account.user_id, |saved| saved.cookie = cookie)
+    app.state::<Store>().edit(account.user_id, |saved| {
+        if saved.cookie == account.cookie {
+            saved.cookie = cookie;
+        }
+    })
 }
 
 pub async fn fill_games<R: Runtime>(app: &AppHandle<R>) -> Result<()> {
@@ -178,4 +238,34 @@ async fn shared_place<R: Runtime>(app: &AppHandle<R>, game: &Game) -> Option<u64
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn server(id: u32, playing: u32) -> Server {
+        Server {
+            job_id: id.to_string(),
+            playing,
+            most: 10,
+            ping: None,
+        }
+    }
+
+    #[test]
+    fn every_account_gets_its_own_random_server_while_there_are_enough() {
+        let servers: Vec<Server> = (0..20).map(|id| server(id, id % 10)).collect();
+        let picked = picks(servers, 18);
+        let different: HashSet<_> = picked.iter().flatten().collect();
+        assert_eq!(different.len(), 18);
+        assert!(!different.iter().any(|id| id.ends_with('9')));
+    }
+
+    #[test]
+    fn few_or_no_servers_still_work() {
+        assert_eq!(picks(vec![server(1, 9)], 2), vec![Some("1".to_owned()); 2]);
+        assert_eq!(picks(Vec::new(), 2), [None, None]);
+    }
 }

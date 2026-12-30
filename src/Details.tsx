@@ -11,6 +11,7 @@ interface Notes {
 interface Props {
   accounts: Account[];
   groups: string[];
+  doing: string | null;
   nameOf: (account: Account) => string;
   onEdit: (userId: number, alias: string, description: string) => void;
   onGroup: (group: string) => void;
@@ -19,7 +20,7 @@ interface Props {
 }
 
 export function Details(props: Props) {
-  const { accounts, groups, nameOf, onEdit, onGroup, onBrowser, onRemove } = props;
+  const { accounts, groups, doing, nameOf, onEdit, onGroup, onBrowser, onRemove } = props;
   const [confirming, setConfirming] = useState(false);
   const none = accounts.length === 0;
   const only = accounts.length === 1 ? accounts[0] : null;
@@ -30,6 +31,7 @@ export function Details(props: Props) {
       <h2>
         {none && "No account picked"}
         {only && nameOf(only)}
+        {only && doing && <span>{doing}</span>}
         {accounts.length > 1 && `${accounts.length} accounts`}
       </h2>
       <NotesFields key={only?.user_id ?? 0} account={only} onEdit={onEdit}>

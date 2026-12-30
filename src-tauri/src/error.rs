@@ -14,7 +14,7 @@ pub enum Error {
     Roblox { status: u16, action: &'static str },
     #[error("Roblox gave no login ticket")]
     NoTicket,
-    #[error("Can't reach Roblox: {0}")]
+    #[error("Can't reach Roblox")]
     Network(#[from] reqwest::Error),
     #[error("Roblox isn't installed")]
     RobloxMissing,
@@ -30,6 +30,8 @@ pub enum Error {
     UnknownUser(String),
     #[error("{0} isn't in a game")]
     NotInGame(String),
+    #[error("Roblox didn't say where they are")]
+    NoPresence,
     #[error("Locked, enter your password first")]
     Locked,
     #[error("Wrong password")]

@@ -24,6 +24,8 @@
     "allow-follow",
     "allow-stop-launches",
     "allow-open-browser",
+    "allow-servers",
+    "allow-hide-names",
     "allow-copy-from-accounts",
     "allow-copy-api-password",
     "allow-read-clipboard",
