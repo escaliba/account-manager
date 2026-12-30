@@ -1,0 +1,312 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use rand::distr::{Alphanumeric, SampleString};
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::target::{Destination, Target, parse_place};
+use crate::vault::Vault;
+
+const MOST_RECENT: usize = 10;
+const DAYS_KEPT: usize = 7;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub multi: bool,
+    pub close_old: bool,
+    pub save_passwords: bool,
+    pub async_launch: bool,
+    pub delay: u16,
+    pub limit_fps: bool,
+    pub fps: u16,
+    pub api: bool,
+    pub api_port: u16,
+    pub api_password: String,
+    pub api_accounts: bool,
+    pub api_launch: bool,
+    pub api_edit: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            multi: true,
+            close_old: true,
+            save_passwords: true,
+            async_launch: true,
+            delay: 8,
+            limit_fps: false,
+            fps: 240,
+            api: false,
+            api_port: 7963,
+            api_password: String::new(),
+            api_accounts: true,
+            api_launch: true,
+            api_edit: false,
+        }
+    }
+}
+
+impl Settings {
+    fn checked(mut self) -> Result<Self> {
+        if !(1..=120).contains(&self.delay) {
+            return Err(Error::BadSetting("Delay goes from 1 to 120"));
+        }
+        if !(1..=999).contains(&self.fps) {
+            return Err(Error::BadSetting("FPS goes from 1 to 999"));
+        }
+        if self.api_port < 1024 {
+            return Err(Error::BadSetting("Port goes from 1024 to 65535"));
+        }
+        if self.api_password.is_empty() {
+            self.api_password = Alphanumeric.sample_string(&mut rand::rng(), 20);
+        }
+        let usable = self.api_password.bytes().all(|it| it.is_ascii_graphic());
+        if self.api_password.len() < 6 || !usable {
+            return Err(Error::BadSetting("Password needs 6 or more letters"));
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Game {
+    pub text: String,
+    pub place_id: Option<u64>,
+    pub universe_id: Option<u64>,
+    pub name: Option<String>,
+    pub label: Option<String>,
+    pub private: bool,
+}
+
+impl Game {
+    pub fn describe(text: &str) -> Result<Self> {
+        let text = text.trim().to_owned();
+        Ok(match parse_place(&text)? {
+            Destination::Ready(Target::Place { place_id, .. }) => Self {
+                text: place_id.to_string(),
+                place_id: Some(place_id),
+                ..Self::default()
+            },
+            Destination::Ready(Target::Private { place_id, .. }) => Self {
+                text,
+                place_id: Some(place_id),
+                private: true,
+                ..Self::default()
+            },
+            Destination::Ready(Target::User(_)) => return Err(Error::BadPlace),
+            Destination::Shared { .. } => Self {
+                text,
+                private: true,
+                ..Self::default()
+            },
+        })
+    }
+
+    pub fn title(&self) -> String {
+        match (&self.label, &self.name, self.place_id) {
+            (Some(title), _, _) | (None, Some(title), _) => title.clone(),
+            (None, None, Some(place_id)) => format!("Place {place_id}"),
+            (None, None, None) => "Private server".into(),
+        }
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Saved {
+    pub settings: Settings,
+    pub favorites: Vec<Game>,
+    pub recent: Vec<Game>,
+}
+
+impl Saved {
+    pub fn find(&self, text: &str) -> Option<&Game> {
+        self.favorites
+            .iter()
+            .chain(&self.recent)
+            .find(|game| game.text == text)
+    }
+
+    pub fn unique(&self) -> Vec<Game> {
+        let mut seen = HashSet::new();
+        self.favorites
+            .iter()
+            .chain(&self.recent)
+            .filter(|game| seen.insert(&game.text))
+            .cloned()
+            .collect()
+    }
+}
+
+pub struct Prefs(Vault<Saved>);
+
+impl Prefs {
+    pub fn open(path: PathBuf) -> Self {
+        Self(Vault::open(path, DAYS_KEPT))
+    }
+
+    pub fn restored(&self) -> bool {
+        self.0.restored()
+    }
+
+    pub fn get(&self) -> Result<Saved> {
+        self.0.get()
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.0.get().unwrap_or_default().settings
+    }
+
+    pub fn save_settings(&self, settings: Settings) -> Result<Settings> {
+        let settings = settings.checked()?;
+        self.0.change(|saved| saved.settings = settings.clone())?;
+        Ok(settings)
+    }
+
+    pub fn add_favorite(&self, text: &str) -> Result<()> {
+        let game = Game::describe(text)?;
+        self.0.change(|saved| {
+            let known = saved.find(&game.text).cloned();
+            if saved.favorites.iter().all(|it| it.text != game.text) {
+                saved.favorites.push(known.unwrap_or(game));
+            }
+        })
+    }
+
+    pub fn rename_favorite(&self, text: &str, label: &str) -> Result<()> {
+        let label = label.trim();
+        self.0.change(|saved| {
+            if let Some(game) = saved.favorites.iter_mut().find(|it| it.text == text) {
+                game.label = (!label.is_empty()).then(|| label.to_owned());
+            }
+        })
+    }
+
+    pub fn remove_favorite(&self, text: &str) -> Result<()> {
+        self.0
+            .change(|saved| saved.favorites.retain(|game| game.text != text))
+    }
+
+    pub fn remember(&self, text: &str) -> Result<()> {
+        let game = Game::describe(text)?;
+        self.0.change(|saved| {
+            let known = saved.find(&game.text).cloned();
+            saved.recent.retain(|it| it.text != game.text);
+            let game = Game {
+                label: None,
+                ..known.unwrap_or(game)
+            };
+            saved.recent.insert(0, game);
+            saved.recent.truncate(MOST_RECENT);
+        })
+    }
+
+    pub fn fill(&self, found: &[Game]) -> Result<()> {
+        self.0.change(|saved| {
+            for game in saved.favorites.iter_mut().chain(&mut saved.recent) {
+                if let Some(found) = found.iter().find(|it| it.text == game.text) {
+                    game.place_id = found.place_id;
+                    game.universe_id = found.universe_id;
+                    game.name.clone_from(&found.name);
+                }
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LINK: &str = "https://www.roblox.com/games/1818/x?privateServerLinkCode=77";
+    const SHARE: &str = "https://www.roblox.com/share?code=abc&type=Server";
+
+    fn prefs(folder: &tempfile::TempDir) -> Prefs {
+        Prefs::open(folder.path().join("settings.dat"))
+    }
+
+    #[test]
+    fn favorites_are_saved_before_their_names_are_known() {
+        let folder = tempfile::tempdir().unwrap();
+        let first = prefs(&folder);
+        for text in ["1818", "https://www.roblox.com/games/1818/x", LINK, SHARE] {
+            first.add_favorite(text).unwrap();
+        }
+        assert!(first.add_favorite("nonsense").is_err());
+        let titles: Vec<String> = prefs(&folder)
+            .get()
+            .unwrap()
+            .favorites
+            .iter()
+            .map(Game::title)
+            .collect();
+        assert_eq!(titles, ["Place 1818", "Place 1818", "Private server"]);
+    }
+
+    #[test]
+    fn names_and_labels_stick() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = prefs(&folder);
+        prefs.add_favorite(LINK).unwrap();
+        prefs.remember(LINK).unwrap();
+        prefs.rename_favorite(LINK, " Dungeon ").unwrap();
+        let mut found = prefs.get().unwrap().unique();
+        assert_eq!(found.len(), 1);
+        found[0].name = Some("Crossroads".into());
+        prefs.fill(&found).unwrap();
+        let saved = prefs.get().unwrap();
+        assert_eq!(saved.favorites[0].title(), "Dungeon");
+        assert_eq!(saved.recent[0].title(), "Crossroads");
+        prefs.rename_favorite(LINK, "").unwrap();
+        assert_eq!(prefs.get().unwrap().favorites[0].title(), "Crossroads");
+        prefs.remove_favorite(LINK).unwrap();
+        assert!(prefs.get().unwrap().favorites.is_empty());
+    }
+
+    #[test]
+    fn recent_games_keep_the_newest_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = prefs(&folder);
+        for place in 1..=12 {
+            prefs.remember(&place.to_string()).unwrap();
+        }
+        prefs.remember("5").unwrap();
+        let recent = prefs.get().unwrap().recent;
+        assert_eq!(recent.len(), MOST_RECENT);
+        assert_eq!(recent[0].text, "5");
+        assert_eq!(recent[1].text, "12");
+    }
+
+    #[test]
+    fn settings_are_checked_and_get_a_password() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = prefs(&folder);
+        let saved = prefs.save_settings(Settings::default()).unwrap();
+        assert_eq!(saved.api_password.len(), 20);
+        for wrong in [
+            Settings {
+                delay: 0,
+                ..saved.clone()
+            },
+            Settings {
+                fps: 0,
+                ..saved.clone()
+            },
+            Settings {
+                api_port: 80,
+                ..saved.clone()
+            },
+            Settings {
+                api_password: "short".into(),
+                ..saved.clone()
+            },
+        ] {
+            assert!(prefs.save_settings(wrong).is_err());
+        }
+        assert_eq!(prefs.settings().api_password, saved.api_password);
+    }
+}

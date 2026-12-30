@@ -1,0 +1,121 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export interface Account {
+  user_id: number;
+  username: string;
+  display_name: string;
+  alias: string;
+  description: string;
+  group: string;
+  last_used: number;
+  has_password: boolean;
+}
+
+export interface Game {
+  text: string;
+  place_id: number | null;
+  name: string;
+  icon: string | null;
+  players: number | null;
+  private: boolean;
+}
+
+export interface Games {
+  favorites: Game[];
+  recent: Game[];
+}
+
+export interface Start {
+  locked: boolean;
+  problem: string | null;
+  accounts: Account[];
+  avatars: Avatars;
+  games: Games;
+}
+
+export interface Report {
+  added: Account[];
+  failed: { line: number; reason: string }[];
+}
+
+export interface Status {
+  multi: boolean;
+  ready: boolean;
+  running: number;
+  api_port: number | null;
+  api_problem: string | null;
+  has_password: boolean;
+}
+
+export interface Settings {
+  multi: boolean;
+  close_old: boolean;
+  save_passwords: boolean;
+  async_launch: boolean;
+  delay: number;
+  limit_fps: boolean;
+  fps: number;
+  api: boolean;
+  api_port: number;
+  api_password: string;
+  api_accounts: boolean;
+  api_launch: boolean;
+  api_edit: boolean;
+}
+
+export interface Progress {
+  user_id: number;
+  state: "waiting" | "launching" | "limited" | "done" | "failed" | "stopped";
+  message: string | null;
+}
+
+export type Avatars = Record<string, string>;
+export type Detail = "username" | "password" | "login" | "cookie" | "user_id" | "profile";
+
+export const start = () => invoke<Start>("start");
+export const unlock = (password: string) => invoke<void>("unlock", { password });
+export const lock = () => invoke<void>("lock");
+export const setAppPassword = (current: string, next: string) =>
+  invoke<void>("set_app_password", { current, new: next });
+
+export const listAccounts = () => invoke<Account[]>("list_accounts");
+export const refreshAvatars = () => invoke<Avatars>("refresh_avatars");
+export const addByLogin = () => invoke<Account>("add_account");
+export const importAccounts = (text: string) => invoke<Report>("import_accounts", { text });
+export const editAccount = (userId: number, alias: string, description: string) =>
+  invoke<void>("edit_account", { userId, alias, description });
+export const moveAccounts = (userIds: number[], group: string, before: number | null) =>
+  invoke<void>("move_accounts", { userIds, group, before });
+export const removeAccounts = (userIds: number[]) => invoke<void>("remove_accounts", { userIds });
+
+export const join = (userIds: number[], place: string, job: string) =>
+  invoke<void>("join", { userIds, place, job });
+export const follow = (userIds: number[], username: string) =>
+  invoke<void>("follow", { userIds, username });
+export const stopLaunches = () => invoke<void>("stop_launches");
+export const openBrowser = (userIds: number[]) => invoke<void>("open_browser", { userIds });
+
+export const copyFromAccounts = (userIds: number[], what: Detail) =>
+  invoke<number>("copy_from_accounts", { userIds, what });
+export const copyApiPassword = () => invoke<void>("copy_api_password");
+export const readClipboard = () => invoke<string | null>("read_clipboard");
+
+export const loadStatus = () => invoke<Status>("status");
+export const loadSettings = () => invoke<Settings>("settings");
+export const saveSettings = (settings: Settings) => invoke<Settings>("save_settings", { settings });
+
+export const loadGames = () => invoke<Games>("games");
+export const refreshGames = () => invoke<Games>("refresh_games");
+export const addFavorite = (text: string) => invoke<void>("add_favorite", { text });
+export const renameFavorite = (text: string, label: string) =>
+  invoke<void>("rename_favorite", { text, label });
+export const removeFavorite = (text: string) => invoke<void>("remove_favorite", { text });
+export const searchGames = (query: string) => invoke<Game[]>("search_games", { query });
+export const placeInfo = (text: string) => invoke<Game | null>("place_info", { text });
+
+export const onLaunch = (react: (progress: Progress) => void) =>
+  listen<Progress>("launch", (event) => react(event.payload));
+export const onImport = (react: (step: [number, number]) => void) =>
+  listen<[number, number]>("import", (event) => react(event.payload));
+export const onAccountsChanged = (react: () => void) => listen("accounts", react);

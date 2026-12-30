@@ -1,0 +1,591 @@
+mod actions;
+mod add;
+mod api;
+mod browser;
+mod clipboard;
+mod dpapi;
+mod error;
+mod files;
+mod fps;
+mod import;
+mod instance;
+mod launch;
+mod login;
+mod pictures;
+mod prefs;
+mod queue;
+mod roblox;
+mod seal;
+mod store;
+mod target;
+mod vault;
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tauri::async_runtime::spawn;
+use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime, State, WindowEvent};
+use tokio::time::{sleep, timeout};
+
+use api::Api;
+use error::{Error, Result};
+use instance::Locks;
+use pictures::{Kind, Pictures};
+use prefs::{Game, Prefs, Saved, Settings};
+use queue::Queue;
+use roblox::Roblox;
+use store::{Account, Store};
+
+#[derive(Serialize)]
+struct AccountView {
+    user_id: u64,
+    username: String,
+    display_name: String,
+    alias: String,
+    description: String,
+    group: String,
+    last_used: u64,
+    has_password: bool,
+}
+
+impl From<Account> for AccountView {
+    fn from(account: Account) -> Self {
+        Self {
+            group: account.group().to_owned(),
+            user_id: account.user_id,
+            username: account.username,
+            display_name: account.display_name,
+            alias: account.alias,
+            description: account.description,
+            last_used: account.last_used,
+            has_password: !account.password.is_empty(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct GameView {
+    text: String,
+    place_id: Option<u64>,
+    name: String,
+    icon: Option<String>,
+    players: Option<u64>,
+    private: bool,
+}
+
+#[derive(Serialize)]
+struct Games {
+    favorites: Vec<GameView>,
+    recent: Vec<GameView>,
+}
+
+#[derive(Serialize)]
+struct Status {
+    multi: bool,
+    ready: bool,
+    running: usize,
+    api_port: Option<u16>,
+    api_problem: Option<String>,
+    has_password: bool,
+}
+
+#[derive(Serialize)]
+struct Start {
+    locked: bool,
+    problem: Option<String>,
+    accounts: Vec<AccountView>,
+    avatars: HashMap<u64, String>,
+    games: Games,
+}
+
+#[derive(Serialize)]
+struct Report {
+    added: Vec<AccountView>,
+    failed: Vec<add::Failure>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Detail {
+    Username,
+    Password,
+    Login,
+    Cookie,
+    UserId,
+    Profile,
+}
+
+impl Detail {
+    fn is_secret(self) -> bool {
+        matches!(self, Self::Password | Self::Login | Self::Cookie)
+    }
+
+    fn of(self, account: &Account) -> Option<String> {
+        let password = || Some(account.password.as_str()).filter(|it| !it.is_empty());
+        Some(match self {
+            Self::Username => account.username.clone(),
+            Self::Password => password()?.to_owned(),
+            Self::Login => format!("{}:{}", account.username, password()?),
+            Self::Cookie => account.cookie.clone(),
+            Self::UserId => account.user_id.to_string(),
+            Self::Profile => format!("https://www.roblox.com/users/{}/profile", account.user_id),
+        })
+    }
+}
+
+#[tauri::command(async)]
+fn start(store: State<'_, Store>, prefs: State<'_, Prefs>, pictures: State<'_, Pictures>) -> Start {
+    let (accounts, saved) = (store.all(), prefs.get());
+    let locked = store.vault().is_locked();
+    let problem = match (&accounts, &saved) {
+        (Err(error), _) if !locked => Some(error.to_string()),
+        (_, Err(error)) => Some(error.to_string()),
+        _ if store.vault().restored() || prefs.restored() => {
+            Some("Saved data was damaged, the last good copy is back".into())
+        }
+        _ => None,
+    };
+    Start {
+        avatars: match locked {
+            true => HashMap::new(),
+            false => pictures.saved(Kind::Avatar),
+        },
+        locked,
+        problem,
+        accounts: accounts
+            .unwrap_or_default()
+            .into_iter()
+            .map(AccountView::from)
+            .collect(),
+        games: show(&saved.unwrap_or_default(), &pictures.saved(Kind::Game)),
+    }
+}
+
+#[tauri::command(async)]
+fn unlock(store: State<'_, Store>, password: String) -> Result<()> {
+    store.vault().unlock(&password)
+}
+
+#[tauri::command]
+async fn lock<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+    let queue = app.state::<Queue>();
+    queue.stop();
+    // a launch in progress may still have to save a renewed cookie
+    let finished = async {
+        while queue.is_busy() {
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let _ = timeout(Duration::from_secs(10), finished).await;
+    browser::close_all(&app);
+    app.state::<Store>().vault().lock()
+}
+
+#[tauri::command(async)]
+fn set_app_password(store: State<'_, Store>, current: String, new: String) -> Result<()> {
+    let new = Some(new.as_str()).filter(|new| !new.is_empty());
+    store.vault().set_password(&current, new)
+}
+
+#[tauri::command]
+fn list_accounts(store: State<'_, Store>) -> Result<Vec<AccountView>> {
+    Ok(store.all()?.into_iter().map(AccountView::from).collect())
+}
+
+#[tauri::command]
+async fn add_account<R: Runtime>(app: AppHandle<R>) -> Result<AccountView> {
+    add::log_in(&app, None).await.map(AccountView::from)
+}
+
+#[tauri::command]
+async fn import_accounts<R: Runtime>(app: AppHandle<R>, text: String) -> Result<Report> {
+    let report = add::import(&app, &text).await?;
+    Ok(Report {
+        added: report.added.into_iter().map(AccountView::from).collect(),
+        failed: report.failed,
+    })
+}
+
+#[tauri::command]
+async fn refresh_avatars(
+    store: State<'_, Store>,
+    pictures: State<'_, Pictures>,
+    roblox: State<'_, Roblox>,
+) -> Result<HashMap<u64, String>> {
+    let ids: Vec<u64> = store.all()?.iter().map(|saved| saved.user_id).collect();
+    let current = roblox.avatars(&ids).await?;
+    pictures.refresh(&roblox, Kind::Avatar, current).await
+}
+
+#[tauri::command(async)]
+fn copy_from_accounts(store: State<'_, Store>, user_ids: Vec<u64>, what: Detail) -> Result<usize> {
+    let lines: Vec<String> = store
+        .all()?
+        .iter()
+        .filter(|account| user_ids.contains(&account.user_id))
+        .filter_map(|account| what.of(account))
+        .collect();
+    if lines.is_empty() {
+        return Err(Error::NoPassword);
+    }
+    clipboard::copy(&lines.join("\r\n"), what.is_secret()).map_err(Error::Clipboard)?;
+    Ok(lines.len())
+}
+
+#[tauri::command(async)]
+fn copy_api_password(prefs: State<'_, Prefs>) -> Result<()> {
+    clipboard::copy(&prefs.get()?.settings.api_password, true).map_err(Error::Clipboard)
+}
+
+#[tauri::command(async)]
+fn read_clipboard() -> Option<String> {
+    clipboard::read()
+}
+#[tauri::command]
+fn edit_account(
+    store: State<'_, Store>,
+    user_id: u64,
+    alias: String,
+    description: String,
+) -> Result<()> {
+    store.edit(user_id, |account| {
+        account.alias = alias.trim().to_owned();
+        account.description = description.trim_end().to_owned();
+    })
+}
+
+#[tauri::command]
+fn move_accounts(
+    store: State<'_, Store>,
+    user_ids: Vec<u64>,
+    group: String,
+    before: Option<u64>,
+) -> Result<()> {
+    store.move_to(&user_ids, &group, before)
+}
+
+#[tauri::command]
+fn remove_accounts(
+    store: State<'_, Store>,
+    pictures: State<'_, Pictures>,
+    user_ids: Vec<u64>,
+) -> Result<()> {
+    store.remove(&user_ids)?;
+    let _ = pictures.forget(Kind::Avatar, &user_ids);
+    Ok(())
+}
+
+#[tauri::command]
+async fn join<R: Runtime>(
+    app: AppHandle<R>,
+    user_ids: Vec<u64>,
+    place: String,
+    job: String,
+) -> Result<()> {
+    actions::join(&app, &user_ids, &place, &job).await
+}
+
+#[tauri::command]
+async fn follow<R: Runtime>(app: AppHandle<R>, user_ids: Vec<u64>, username: String) -> Result<()> {
+    actions::follow(&app, &user_ids, &username).await
+}
+
+#[tauri::command]
+fn stop_launches(queue: State<'_, Queue>) {
+    queue.stop();
+}
+
+#[tauri::command]
+async fn open_browser<R: Runtime>(app: AppHandle<R>, user_ids: Vec<u64>) -> Result<()> {
+    for user_id in user_ids {
+        let account = app.state::<Store>().get(user_id)?;
+        browser::open(&app, account)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn status(
+    locks: State<'_, Locks>,
+    prefs: State<'_, Prefs>,
+    api: State<'_, Api>,
+    store: State<'_, Store>,
+) -> Status {
+    let settings = prefs.settings();
+    Status {
+        multi: settings.multi,
+        ready: locks.set(settings.multi),
+        running: instance::players(),
+        api_port: settings.api.then_some(settings.api_port),
+        api_problem: api.problem(),
+        has_password: store.vault().has_password(),
+    }
+}
+
+#[tauri::command]
+fn settings(prefs: State<'_, Prefs>) -> Result<Settings> {
+    Ok(prefs.get()?.settings)
+}
+
+#[tauri::command]
+async fn save_settings<R: Runtime>(app: AppHandle<R>, settings: Settings) -> Result<Settings> {
+    let before = app.state::<Prefs>().get()?.settings;
+    let settings = app.state::<Prefs>().save_settings(settings)?;
+    if (before.api, before.api_port) != (settings.api, settings.api_port) {
+        app.state::<Api>().apply(&app, &settings).await;
+    }
+    Ok(settings)
+}
+
+fn view(games: &[Game], icons: &HashMap<u64, String>) -> Vec<GameView> {
+    games
+        .iter()
+        .map(|game| GameView {
+            text: game.text.clone(),
+            place_id: game.place_id,
+            name: game.title(),
+            icon: game.place_id.and_then(|id| icons.get(&id).cloned()),
+            players: None,
+            private: game.private,
+        })
+        .collect()
+}
+
+fn show(saved: &Saved, icons: &HashMap<u64, String>) -> Games {
+    Games {
+        favorites: view(&saved.favorites, icons),
+        recent: view(&saved.recent, icons),
+    }
+}
+
+#[tauri::command]
+fn games(prefs: State<'_, Prefs>, pictures: State<'_, Pictures>) -> Result<Games> {
+    Ok(show(&prefs.get()?, &pictures.saved(Kind::Game)))
+}
+
+#[tauri::command]
+async fn refresh_games<R: Runtime>(app: AppHandle<R>) -> Result<Games> {
+    let named = actions::fill_games(&app).await;
+    let saved = app.state::<Prefs>().get()?;
+    let ids: HashSet<u64> = saved.unique().iter().filter_map(|it| it.place_id).collect();
+    let ids: Vec<u64> = ids.into_iter().collect();
+    let (roblox, pictures) = (app.state::<Roblox>(), app.state::<Pictures>());
+    let current = roblox.icons(&ids).await?;
+    let mut icons = pictures.refresh(&roblox, Kind::Game, current).await?;
+    let unused: Vec<u64> = icons
+        .keys()
+        .copied()
+        .filter(|id| !ids.contains(id))
+        .collect();
+    if !unused.is_empty() {
+        pictures.forget(Kind::Game, &unused)?;
+        icons.retain(|id, _| ids.contains(id));
+    }
+    named.map(|()| show(&saved, &icons))
+}
+
+#[tauri::command]
+fn add_favorite(prefs: State<'_, Prefs>, text: String) -> Result<()> {
+    prefs.add_favorite(&text)
+}
+
+#[tauri::command]
+fn rename_favorite(prefs: State<'_, Prefs>, text: String, label: String) -> Result<()> {
+    prefs.rename_favorite(&text, &label)
+}
+
+#[tauri::command]
+fn remove_favorite(prefs: State<'_, Prefs>, text: String) -> Result<()> {
+    prefs.remove_favorite(&text)
+}
+
+#[tauri::command]
+async fn search_games(roblox: State<'_, Roblox>, query: String) -> Result<Vec<GameView>> {
+    let found = roblox.search(query.trim()).await?;
+    let ids: Vec<u64> = found.iter().map(|game| game.place_id).collect();
+    let icons = roblox.icons(&ids).await.unwrap_or_default();
+    Ok(found
+        .into_iter()
+        .map(|game| GameView {
+            text: game.place_id.to_string(),
+            place_id: Some(game.place_id),
+            icon: icons.get(&game.place_id).cloned(),
+            name: game.name,
+            players: Some(game.players),
+            private: false,
+        })
+        .collect())
+}
+
+#[tauri::command]
+async fn place_info(
+    prefs: State<'_, Prefs>,
+    roblox: State<'_, Roblox>,
+    text: String,
+) -> Result<Option<GameView>> {
+    let Ok(mut game) = Game::describe(&text) else {
+        return Ok(None);
+    };
+    if let Some(known) = prefs.get()?.find(&game.text) {
+        game = known.clone();
+    }
+    if let (None, Some(place_id)) = (&game.name, game.place_id) {
+        let Some(universe_id) = roblox.universe_of(place_id).await? else {
+            return Ok(None);
+        };
+        let universes = roblox.universes(&[universe_id]).await?;
+        game.name = universes.get(&universe_id).map(|it| it.name.clone());
+    }
+    Ok(view(&[game], &HashMap::new()).pop())
+}
+
+fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
+    builder.invoke_handler(tauri::generate_handler![
+        start,
+        unlock,
+        lock,
+        set_app_password,
+        list_accounts,
+        add_account,
+        import_accounts,
+        refresh_avatars,
+        copy_from_accounts,
+        copy_api_password,
+        read_clipboard,
+        edit_account,
+        move_accounts,
+        remove_accounts,
+        join,
+        follow,
+        stop_launches,
+        open_browser,
+        status,
+        settings,
+        save_settings,
+        games,
+        refresh_games,
+        add_favorite,
+        rename_favorite,
+        remove_favorite,
+        search_games,
+        place_info
+    ])
+}
+
+pub fn run() {
+    let first = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(
+        |app, _arguments, _folder| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        },
+    ));
+    with_commands(first)
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let folder = app.path().app_local_data_dir()?;
+            let _ = std::fs::remove_dir_all(browser::folder(&handle)?);
+            let prefs = Prefs::open(folder.join("settings.dat"));
+            let settings = prefs.settings();
+            let locks = Locks::new();
+            locks.set(settings.multi);
+            app.manage(locks);
+            app.manage(prefs);
+            app.manage(Roblox::new()?);
+            app.manage(Store::open(folder.join("accounts.dat")));
+            app.manage(Pictures::open(folder.join("pictures.dat")));
+            app.manage(Api::default());
+            let (queue, worker) = actions::queue(&handle);
+            app.manage(queue);
+            spawn(worker);
+            if let Some(window) = app.get_webview_window("main") {
+                // the page shows the window once it's drawn, this is for when it can't
+                spawn(async move {
+                    sleep(Duration::from_secs(4)).await;
+                    let _ = window.show();
+                });
+            }
+            spawn(async move { handle.state::<Api>().apply(&handle, &settings).await });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("the account manager failed to start")
+        .run(|_app, event| {
+            if matches!(event, RunEvent::Exit) {
+                clipboard::clear_secret();
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
+    use tauri::webview::InvokeRequest;
+    use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+    fn asks_for_accounts(label: &str, origin: &str) -> bool {
+        let folder = tempfile::tempdir().unwrap();
+        let app = with_commands(mock_builder())
+            .manage(Store::open(folder.path().join("accounts.dat")))
+            .build(tauri::generate_context!())
+            .unwrap();
+        let window = app.get_webview_window(label).unwrap_or_else(|| {
+            WebviewWindowBuilder::new(&app, label, WebviewUrl::default())
+                .build()
+                .unwrap()
+        });
+        let request = InvokeRequest {
+            cmd: "list_accounts".into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: origin.parse().unwrap(),
+            body: InvokeBody::default(),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.into(),
+        };
+        get_ipc_response(&window, request).is_ok()
+    }
+
+    #[test]
+    fn only_the_main_window_can_use_commands() {
+        assert!(asks_for_accounts("main", "http://tauri.localhost"));
+        assert!(!asks_for_accounts(login::WINDOW, "http://tauri.localhost"));
+        assert!(!asks_for_accounts(
+            login::WINDOW,
+            "https://www.roblox.com/login"
+        ));
+        assert!(!asks_for_accounts(
+            "browser-1",
+            "https://www.roblox.com/home"
+        ));
+        assert!(!asks_for_accounts("main", "https://www.roblox.com/login"));
+    }
+
+    #[test]
+    fn the_page_never_receives_a_cookie_or_password() {
+        let view = AccountView::from(Account {
+            user_id: 1,
+            username: "name".into(),
+            display_name: "Name".into(),
+            cookie: "secret-value".into(),
+            password: "secret-value".into(),
+            tracker_id: 5,
+            ..Account::default()
+        });
+        assert!(
+            !serde_json::to_string(&view)
+                .unwrap()
+                .contains("secret-value")
+        );
+    }
+}

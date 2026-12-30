@@ -1,0 +1,94 @@
+use std::path::PathBuf;
+use std::time::Duration;
+
+use tauri::webview::Cookie;
+use tauri::{AppHandle, Manager, Runtime, Theme, WebviewUrl, WebviewWindowBuilder};
+use tokio::time::sleep;
+use url::Url;
+
+use crate::error::Result;
+use crate::login::session_cookie;
+use crate::roblox::{COOKIE_NAME, Roblox};
+use crate::store::{Account, Store};
+
+const HOME: &str = "https://www.roblox.com/home";
+const CHECK: Duration = Duration::from_secs(5);
+
+pub fn folder<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
+    Ok(app.path().app_local_data_dir()?.join("browsers"))
+}
+
+pub fn open<R: Runtime>(app: &AppHandle<R>, account: Account) -> Result<()> {
+    let label = format!("browser-{}", account.user_id);
+    if let Some(open) = app.get_webview_window(&label) {
+        let _ = open.unminimize();
+        return Ok(open.set_focus()?);
+    }
+    let blank = Url::parse("about:blank").expect("the blank address is valid");
+    let home = Url::parse(HOME).expect("the home address is valid");
+    // private windows sharing a folder also share cookies, so each account gets its own
+    let data = folder(app)?.join(account.user_id.to_string());
+    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
+        .title(&account.username)
+        .inner_size(1100.0, 760.0)
+        .theme(Some(Theme::Dark))
+        .incognito(true)
+        .data_directory(data)
+        .build()?;
+    window.set_cookie(login_cookie(&account.cookie))?;
+    window.navigate(home.clone())?;
+
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut last = account.cookie;
+        loop {
+            sleep(CHECK).await;
+            if app.get_webview_window(&label).is_none() {
+                return;
+            }
+            let Some(cookie) = session_cookie(&window, &home).await else {
+                continue;
+            };
+            if cookie == last {
+                continue;
+            }
+            let owner = app.state::<Roblox>().user(&cookie).await;
+            if owner.is_ok_and(|user| user.id == account.user_id) {
+                let saved = cookie.clone();
+                let _ = app
+                    .state::<Store>()
+                    .edit(account.user_id, |account| account.cookie = saved);
+            }
+            last = cookie;
+        }
+    });
+    Ok(())
+}
+
+pub fn close_all<R: Runtime>(app: &AppHandle<R>) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with("browser-") {
+            let _ = window.destroy();
+        }
+    }
+}
+
+fn login_cookie(value: &str) -> Cookie<'static> {
+    Cookie::build((COOKIE_NAME, value.to_owned()))
+        // the cookie crate drops one leading dot, and without a dot www.roblox.com never gets it
+        .domain("..roblox.com")
+        .path("/")
+        .secure(true)
+        .http_only(true)
+        .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_login_covers_every_roblox_site() {
+        assert_eq!(login_cookie("value").domain(), Some(".roblox.com"));
+    }
+}

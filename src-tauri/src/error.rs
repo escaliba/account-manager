@@ -1,0 +1,65 @@
+use std::time::Duration;
+
+use serde::{Serialize, Serializer};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Signed out, add it again")]
+    SignedOut,
+    #[error("That cookie doesn't work")]
+    BadCookie,
+    #[error("Rate limited by Roblox, try again in a minute")]
+    RateLimited(Option<Duration>),
+    #[error("Roblox error {status} {action}")]
+    Roblox { status: u16, action: &'static str },
+    #[error("Roblox gave no login ticket")]
+    NoTicket,
+    #[error("Can't reach Roblox: {0}")]
+    Network(#[from] reqwest::Error),
+    #[error("Roblox isn't installed")]
+    RobloxMissing,
+    #[error("Roblox didn't start: {0}")]
+    Launch(windows::core::Error),
+    #[error("Not a place ID or game link")]
+    BadPlace,
+    #[error("Not a job ID")]
+    BadJob,
+    #[error("That server link doesn't work")]
+    BadLink,
+    #[error("No user called {0}")]
+    UnknownUser(String),
+    #[error("{0} isn't in a game")]
+    NotInGame(String),
+    #[error("Locked, enter your password first")]
+    Locked,
+    #[error("Wrong password")]
+    WrongPassword,
+    #[error("No password saved for this one")]
+    NoPassword,
+    #[error("Not a cookie or user:pass")]
+    BadLine,
+    #[error("Can't use the clipboard: {0}")]
+    Clipboard(windows::core::Error),
+    #[error("Account not found")]
+    UnknownAccount,
+    #[error("Login cancelled")]
+    LoginCancelled,
+    #[error("Login is already open")]
+    LoginOpen,
+    #[error("{0}")]
+    BadSetting(&'static str),
+    #[error("Can't read saved data: {0}")]
+    StoreUnreadable(String),
+    #[error("Can't save: {0}")]
+    StoreWrite(String),
+    #[error("Window error: {0}")]
+    Window(#[from] tauri::Error),
+}
+
+impl Serialize for Error {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
