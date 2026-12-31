@@ -1,4 +1,4 @@
-import type { Account, Layout, Lock } from "./api";
+import type { Account, Layout, Lock, Named } from "./api";
 
 export const SORTS = { custom: "Custom", name: "Name", note: "Description", recent: "Last used" };
 export type Sort = keyof typeof SORTS;
@@ -6,6 +6,7 @@ export type Sort = keyof typeof SORTS;
 export interface Group {
   name: string;
   accounts: Account[];
+  sealed: Named[];
   count: number;
   lock: "none" | "open" | "shut";
 }
@@ -54,13 +55,21 @@ export function arrange(
     ([name, members]): Group => ({
       name,
       accounts: members.sort(ORDER[sort]),
+      sealed: [],
       count: members.length,
       lock: !lock.locked && guarded.some((group) => group.name === name) ? "open" : "none",
     }),
   );
-  const shut = guarded
-    .filter(() => lock.locked)
-    .map(({ name, count }): Group => ({ name, accounts: [], count, lock: "shut" }));
+  const shut: Group[] = [];
+  for (const { name, count, accounts: named } of lock.locked ? guarded : []) {
+    const sealed = named.filter(({ username }) => {
+      const text = `${username}\n${name}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+    if (sealed.length === 0 && named.length > 0) continue;
+    if (sort === "name") sealed.sort((a, b) => compare(a.username, b.username));
+    shut.push({ name, accounts: [], sealed, count: sealed.length || count, lock: "shut" });
+  }
   const place = (name: string) => {
     const at = layout.order.indexOf(name);
     return at < 0 ? layout.order.length : at;

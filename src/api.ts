@@ -26,11 +26,16 @@ export interface Games {
   recent: Game[];
 }
 
+export interface Named {
+  user_id: number;
+  username: string;
+}
+
 export interface Lock {
   has_password: boolean;
   locked: boolean;
   whole_app: boolean;
-  groups: { name: string; count: number }[];
+  groups: { name: string; count: number; accounts: Named[] }[];
   hello: boolean;
 }
 

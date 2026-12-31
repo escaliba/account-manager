@@ -45,11 +45,12 @@ import { Details } from "./Details";
 import { GamesView } from "./GamesView";
 import { Icon } from "./Icon";
 import { ImportPanel } from "./ImportPanel";
+import logo from "./logo.png";
 import { AccountMenu, GroupMenu, type Point, type TextField, TextMenu } from "./Menu";
 import { ServersView } from "./ServersView";
 import { SettingsView } from "./SettingsView";
 import { TitleBar } from "./TitleBar";
-import { Unlock } from "./Unlock";
+import { Unlock, UnlockDialog } from "./Unlock";
 import { useActivity } from "./useActivity";
 import { useStored } from "./useStored";
 import "./App.css";
@@ -70,8 +71,7 @@ interface Taken {
 }
 
 interface Asking {
-  group: string;
-  lockAfter: boolean;
+  then: () => Promise<void>;
 }
 
 interface Notice {
@@ -468,15 +468,26 @@ export default function App() {
       setView("settings");
       return;
     }
-    if (guard.locked) return setAsking({ group, lockAfter: true });
-    try {
-      await lockGroup(group, true);
-      await lockUp();
-      say(`Locked ${group}`);
-    } catch (error) {
-      complain(error);
-      await refresh();
-    }
+    const lockIt = async () => {
+      try {
+        await lockGroup(group, true);
+        await lockUp();
+        say(`Locked ${group}`);
+      } catch (error) {
+        complain(error);
+        await refresh();
+      }
+    };
+    if (guard.locked) setAsking({ then: () => begin().then(lockIt) });
+    else await lockIt();
+  };
+
+  const open = (userId: number | null) => {
+    const then = async () => {
+      await begin();
+      if (userId !== null) setSelected(new Set([userId]));
+    };
+    setAsking({ then });
   };
 
   const releaseThis = async (group: string) => {
@@ -492,15 +503,7 @@ export default function App() {
   const unlocked = async () => {
     const next = asking;
     setAsking(null);
-    if (!next?.lockAfter) return begin();
-    try {
-      await lockGroup(next.group, true);
-      await lockUp();
-      say(`Locked ${next.group}`);
-    } catch (error) {
-      complain(error);
-      await begin();
-    }
+    await next?.then();
   };
 
   const passwordSaved = async () => {
@@ -524,10 +527,8 @@ export default function App() {
     if (!guard.has_password) {
       setToLock({ group: null });
       setView("settings");
-    } else if (guard.locked && first) {
-      setView("accounts");
-      setAsking({ group: first.name, lockAfter: false });
-    } else if (guard.whole_app || first) lockUp().catch(complain);
+    } else if (guard.locked && first) open(null);
+    else if (guard.whole_app || first) lockUp().catch(complain);
     else {
       setView("accounts");
       complain("Right-click a group to lock it");
@@ -537,6 +538,7 @@ export default function App() {
   const closeMenu = useCallback(() => setMenu(null), []);
   const closeTextMenu = useCallback(() => setTextMenu(null), []);
   const closeImport = useCallback(() => setImporting(false), []);
+  const stopAsking = useCallback(() => setAsking(null), []);
   const closeGroupMenu = useCallback(() => setGroupMenu(null), []);
   const closeSettings = useCallback(() => {
     setToLock(null);
@@ -579,13 +581,17 @@ export default function App() {
         onHide={() => setHide(hidden ? "" : "yes")}
         onSettings={() => {
           setToLock(null);
+          setAsking(null);
           setView((now) => (now === "settings" ? "accounts" : "settings"));
         }}
       />
       {stage === "starting" ? (
         <main />
       ) : stage === "locked" ? (
-        <Unlock wholeApp pin={guard.hello} askPin={asksPin} onUnlocked={begin} />
+        <main className="locked">
+          <img src={logo} alt="" draggable={false} />
+          <Unlock pin={guard.hello} askPin={asksPin} onUnlocked={begin} />
+        </main>
       ) : view === "settings" ? (
         <SettingsView
           key={toLock ? "password" : "all"}
@@ -594,6 +600,8 @@ export default function App() {
           setsPassword={toLock !== null}
           forGroup={toLock?.group ?? null}
           hidden={hidden}
+          covered={asking !== null}
+          onUnlock={(then) => setAsking({ then })}
           onError={complain}
           onSaved={settingsSaved}
           onLockChanged={refresh}
@@ -601,7 +609,7 @@ export default function App() {
           onClose={closeSettings}
         />
       ) : (
-        <main>
+        <main inert={asking !== null}>
           {view === "games" ? (
             <GamesView
               games={games}
@@ -665,14 +673,11 @@ export default function App() {
                 hidden={hidden}
                 nameOf={nameOf}
                 empty={empty}
-                asking={asking?.group ?? null}
-                pin={guard.hello}
                 names={names}
                 folded={layout.folded}
                 onOrder={(order) => change({ order })}
                 onFold={(folded) => change({ folded })}
-                onAsk={(group) => setAsking(group === null ? null : { group, lockAfter: false })}
-                onUnlocked={unlocked}
+                onUnlock={open}
                 onGroupMenu={(at, group) => setGroupMenu({ at, group })}
                 onSelect={setSelected}
                 onLaunch={launch}
@@ -869,6 +874,18 @@ export default function App() {
         </footer>
       )}
 
+      {asking && (
+        <UnlockDialog
+          title={
+            guard.groups.length === 1
+              ? `Unlock ${guard.groups[0].name}`
+              : `Unlock ${guard.groups.length} groups`
+          }
+          pin={guard.hello}
+          onUnlocked={unlocked}
+          onClose={stopAsking}
+        />
+      )}
       {groupMenu && (
         <GroupMenu
           at={groupMenu.at}
@@ -877,7 +894,7 @@ export default function App() {
           last={names[names.length - 1] === groupMenu.group.name}
           onShift={(by) => shift(groupMenu.group.name, by)}
           onLock={() => void lockThis(groupMenu.group.name)}
-          onUnlock={() => setAsking({ group: groupMenu.group.name, lockAfter: false })}
+          onUnlock={() => open(null)}
           onRelease={() => void releaseThis(groupMenu.group.name)}
           onClose={closeGroupMenu}
         />

@@ -1,9 +1,8 @@
 import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
-import type { Account, Avatars, Live, Progress } from "./api";
+import type { Account, Avatars, Live, Named, Progress } from "./api";
 import { type Group, moved } from "./arrange";
 import { Icon } from "./Icon";
 import type { Point } from "./Menu";
-import { Unlock } from "./Unlock";
 
 const STATES: Record<Progress["state"], string> = {
   waiting: "Waiting",
@@ -41,14 +40,11 @@ interface Props {
   hidden: boolean;
   nameOf: (account: Account) => string;
   empty: string | null;
-  asking: string | null;
-  pin: boolean;
   names: string[];
   folded: string[];
   onOrder: (names: string[]) => void;
   onFold: (folded: string[]) => void;
-  onAsk: (group: string | null) => void;
-  onUnlocked: () => Promise<void>;
+  onUnlock: (userId: number | null) => void;
   onGroupMenu: (at: Point, group: Group) => void;
   onSelect: (selected: ReadonlySet<number>) => void;
   onLaunch: (userIds: number[]) => void;
@@ -61,10 +57,12 @@ interface Drop {
   before: number | null;
 }
 
+const isNameless = (group: Group) => group.lock === "shut" && group.sealed.length === 0;
+
 export function AccountList(props: Props) {
   const { live, groups, avatars, progress, selected, searching, hidden, nameOf, empty } = props;
-  const { asking, onAsk, onUnlocked, onGroupMenu, onSelect, onLaunch, onMove, onMenu } = props;
-  const { pin, names, folded, onOrder, onFold } = props;
+  const { onUnlock, onGroupMenu, onSelect, onLaunch, onMove, onMenu } = props;
+  const { names, folded, onOrder, onFold } = props;
   const [drop, setDrop] = useState<Drop | null>(null);
   const [carried, setCarried] = useState<string | null>(null);
   const [spot, setSpot] = useState<number | null>(null);
@@ -173,6 +171,34 @@ export function AccountList(props: Props) {
     return ["group", carried === group && "carried", side].filter(Boolean).join(" ");
   };
 
+  const face = (id: number, name: string) => (
+    <span className="face">
+      {avatars[id] ? (
+        <img src={avatars[id]} alt="" draggable={false} />
+      ) : (
+        name.charAt(0).toUpperCase()
+      )}
+    </span>
+  );
+
+  const sealed = ({ user_id, username }: Named, group: Group) => {
+    const name = hidden ? "Hidden" : username;
+    return (
+      <li key={user_id} role="presentation">
+        <button
+          type="button"
+          className="sealed"
+          title="Locked"
+          onClick={() => onUnlock(user_id)}
+          onContextMenu={(event) => onGroupMenu({ x: event.clientX, y: event.clientY }, group)}
+        >
+          {face(user_id, name)}
+          <span className="who">{name}</span>
+        </button>
+      </li>
+    );
+  };
+
   const row = (account: Account) => {
     const id = account.user_id;
     const now = progress[id];
@@ -211,13 +237,7 @@ export function AccountList(props: Props) {
         }}
       >
         <span className="photo">
-          <span className="face">
-            {avatars[id] ? (
-              <img src={avatars[id]} alt="" draggable={false} />
-            ) : (
-              nameOf(account).charAt(0).toUpperCase()
-            )}
-          </span>
+          {face(id, nameOf(account))}
           {doing && DOTS.includes(doing.state) && (
             <span className={`dot ${doing.state}`} role="img" aria-label={DOING[doing.state]} />
           )}
@@ -248,56 +268,37 @@ export function AccountList(props: Props) {
     >
       {groups.map((group, index) => (
         <li key={group.name} role="presentation" className={looks(group.name, index)}>
-          {group.lock === "shut" ? (
+          {(groups.length > 1 || closed.has(group.name) || group.lock !== "none") && (
             <button
               type="button"
-              className="heading shut"
-              aria-expanded={asking === group.name}
-              title="Locked"
-              {...handle(group.name)}
-              onClick={() => onAsk(asking === group.name ? null : group.name)}
-              onContextMenu={(event) =>
-                onGroupMenu({ x: event.clientX, y: event.clientY }, group)
+              className={
+                drop?.group === group.name && drop.before === null
+                  ? "heading drop"
+                  : group.lock === "shut"
+                    ? "heading shut"
+                    : "heading"
               }
+              aria-expanded={!closed.has(group.name) && !isNameless(group)}
+              onClick={() => (isNameless(group) ? onUnlock(null) : fold(group.name))}
+              onContextMenu={(event) => onGroupMenu({ x: event.clientX, y: event.clientY }, group)}
+              {...handle(group.name)}
+              {...(group.lock !== "shut" && target(group.name, null))}
             >
-              <Icon name="lock" />
-              <span>{group.name}</span>
+              <Icon name="chevron" />
+              <span>
+                {group.name}
+                {group.lock !== "none" && (
+                  <Icon name={group.lock === "shut" ? "lock" : "unlocked"} />
+                )}
+              </span>
               <b>{group.count}</b>
             </button>
-          ) : (
-            (groups.length > 1 || closed.has(group.name) || group.lock === "open") && (
-              <button
-                type="button"
-                className={
-                  drop?.group === group.name && drop.before === null ? "heading drop" : "heading"
-                }
-                aria-expanded={!closed.has(group.name)}
-                onClick={() => fold(group.name)}
-                onContextMenu={(event) =>
-                  onGroupMenu({ x: event.clientX, y: event.clientY }, group)
-                }
-                {...handle(group.name)}
-                {...target(group.name, null)}
-              >
-                <Icon name="chevron" />
-                <span>
-                  {group.name}
-                  {group.lock === "open" && <Icon name="unlocked" />}
-                </span>
-                <b>{group.count}</b>
-              </button>
-            )
           )}
-          {asking === group.name && carried === null && (
-            <Unlock
-              pin={pin}
-              askPin
-              onUnlocked={onUnlocked}
-              onCancel={() => onAsk(null)}
-            />
-          )}
-          {group.lock !== "shut" && !closed.has(group.name) && carried === null && (
-            <ul role="group">{group.accounts.map(row)}</ul>
+          {!closed.has(group.name) && carried === null && (
+            <ul role="group">
+              {group.accounts.map(row)}
+              {group.sealed.map((account) => sealed(account, group))}
+            </ul>
           )}
         </li>
       ))}

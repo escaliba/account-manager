@@ -15,9 +15,17 @@ type Outcome<T> = std::result::Result<T, String>;
 const FIRST_LOCKED_FORMAT: &[u8] = b"AMLOCK1\0";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Named {
+    pub user_id: u64,
+    pub username: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     pub name: String,
     pub count: usize,
+    #[serde(default)]
+    pub accounts: Vec<Named>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -96,14 +104,32 @@ impl Inside {
         if let Lock::Shut { groups, .. } = &self.lock {
             return groups.clone();
         }
-        let count = |name: &String| self.accounts.iter().filter(|it| it.group() == name).count();
+        let named = |name: &String| -> Vec<Named> {
+            let members = self.accounts.iter().filter(|it| it.group() == name);
+            members
+                .map(|it| Named {
+                    user_id: it.user_id,
+                    username: it.username.clone(),
+                })
+                .collect()
+        };
         self.locked_groups
             .iter()
-            .map(|name| Group {
-                name: name.clone(),
-                count: count(name),
+            .map(|name| (name.clone(), named(name)))
+            .map(|(name, accounts)| Group {
+                name,
+                count: accounts.len(),
+                accounts,
             })
             .collect()
+    }
+
+    // files from before 0.7 only have the number of accounts in a locked group
+    pub fn lacks_names(&self) -> bool {
+        match &self.lock {
+            Lock::Shut { groups, .. } => groups.iter().any(|it| it.accounts.len() < it.count),
+            _ => false,
+        }
     }
 
     pub fn tidy(&mut self) {

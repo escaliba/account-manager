@@ -292,7 +292,7 @@ impl Store {
     }
 
     fn open_with(&self, key: Key, wrong: Error) -> Result<()> {
-        let has_doubles = self.0.change_unsaved(|inside| {
+        let needs_saving = self.0.change_unsaved(|inside| {
             let fits = match &inside.lock {
                 Lock::None | Lock::Open(_) => return Ok(false),
                 Lock::Held(held) => held.is(&key),
@@ -301,10 +301,11 @@ impl Store {
             if !fits {
                 return Err(wrong);
             }
+            let lacks_names = inside.lacks_names();
             inside.open(key).map_err(Error::StoreUnreadable)?;
-            Ok(inside.has_doubles())
+            Ok(lacks_names || inside.has_doubles())
         })?;
-        if has_doubles {
+        if needs_saving {
             self.update(|inside| {
                 inside.merge_doubles();
                 Ok(())
@@ -444,6 +445,7 @@ fn find(accounts: &mut [Account], user_id: u64) -> Result<&mut Account> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inside::Named;
     use std::fs;
 
     fn user(id: u64, name: &str) -> User {
@@ -555,6 +557,35 @@ mod tests {
             .collect()
     }
 
+    fn named(ids: &[u64]) -> Vec<Named> {
+        let named = ids.iter().map(|id| Named {
+            user_id: *id,
+            username: format!("user{id}"),
+        });
+        named.collect()
+    }
+
+    #[test]
+    fn an_older_file_gets_its_names_with_the_next_unlock() {
+        let folder = tempfile::tempdir().unwrap();
+        grouped(&folder);
+        let path = folder.path().join("nested").join("accounts.dat");
+        let plain = crate::dpapi::unprotect(&fs::read(&path).unwrap()).unwrap();
+        let mut file: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        let group = file["groups"][0].as_object_mut().unwrap();
+        group.remove("accounts").unwrap();
+        let old = crate::dpapi::protect(&serde_json::to_vec(&file).unwrap()).unwrap();
+        fs::write(&path, old).unwrap();
+
+        let store = reopen(&folder);
+        let groups = store.lock_view().groups;
+        assert!(groups[0].count == 2 && groups[0].accounts.is_empty());
+        store.unlock(PASSWORD).unwrap();
+        assert_eq!(order(&store), [1, 2, 3]);
+        let again = reopen(&folder).lock_view().groups;
+        assert_eq!(again[0].accounts, named(&[2, 3]));
+    }
+
     #[test]
     fn a_locked_group_is_unreadable_and_the_rest_works_without_a_password() {
         let folder = tempfile::tempdir().unwrap();
@@ -567,6 +598,7 @@ mod tests {
         let mains = Group {
             name: "Mains".into(),
             count: 2,
+            accounts: named(&[2, 3]),
         };
         assert!(view.has_password && view.locked && !view.whole_app);
         assert_eq!(view.groups, [mains]);
@@ -592,13 +624,16 @@ mod tests {
     fn no_file_keeps_a_locked_account_readable() {
         let folder = tempfile::tempdir().unwrap();
         let store = grouped(&folder);
+        store
+            .edit(2, |account| account.description = "note-2".into())
+            .unwrap();
         let clean = |name: &str| every_file(&folder).iter().all(|text| !text.contains(name));
-        assert!(clean("cookie-2") && clean("cookie-3") && clean("user2"));
-        assert!(!clean("cookie-1"));
+        assert!(clean("cookie-2") && clean("cookie-3") && clean("note-2"));
+        assert!(!clean("cookie-1") && !clean("user2"));
         store.move_to(&[1], "Mains", None).unwrap();
         assert!(clean("cookie-1"));
         store.lock_whole_app(true).unwrap();
-        assert!(clean("Mains"));
+        assert!(clean("Mains") && clean("user2"));
         assert!(every_file(&folder).len() >= 2);
     }
 

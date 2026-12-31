@@ -11,7 +11,6 @@ import {
 } from "./api";
 import { Icon } from "./Icon";
 import { PasswordForm } from "./PasswordForm";
-import { Unlock } from "./Unlock";
 
 type Toggle = {
   [Key in keyof Settings]: Settings[Key] extends boolean ? Key : never;
@@ -24,6 +23,8 @@ interface Props {
   setsPassword: boolean;
   forGroup: string | null;
   hidden: boolean;
+  covered: boolean;
+  onUnlock: (then: () => Promise<void>) => void;
   onError: (error: unknown) => void;
   onSaved: () => void;
   onLockChanged: () => Promise<void>;
@@ -33,11 +34,10 @@ interface Props {
 
 export function SettingsView(props: Props) {
   const { problem, lock, setsPassword, forGroup, hidden, onError, onSaved, onClose } = props;
-  const { onLockChanged, onPassword } = props;
+  const { covered, onUnlock, onLockChanged, onPassword } = props;
   const [settings, setSettings] = useState<Settings | null>(null);
   const [copied, setCopied] = useState(false);
   const [form, setForm] = useState<"set" | "change" | "remove" | null>(setsPassword ? "set" : null);
-  const [asking, setAsking] = useState<"start" | "pin" | null>(null);
   const [hasPin, setHasPin] = useState(lock.hello);
   const [busy, setBusy] = useState(false);
 
@@ -109,7 +109,6 @@ export function SettingsView(props: Props) {
     try {
       if (action === "start") await lockWholeApp(!lock.whole_app);
       else await wantHello(!lock.hello);
-      setAsking(null);
     } catch (error) {
       onError(error);
     }
@@ -136,35 +135,25 @@ export function SettingsView(props: Props) {
   };
 
   const guarded = (action: "start" | "pin") => () => {
-    if (lock.locked) setAsking(asking === action ? null : action);
+    if (lock.locked) onUnlock(() => apply(action));
     else void apply(action);
   };
   const lockSwitch = (id: string, label: string, action: "start" | "pin", on: boolean) => (
-    <>
-      <div className={lock.has_password ? "row" : "row off"}>
-        <label htmlFor={id}>{label}</label>
-        <input
-          id={id}
-          type="checkbox"
-          role="switch"
-          checked={on}
-          disabled={!lock.has_password || busy}
-          onChange={guarded(action)}
-        />
-      </div>
-      {asking === action && (
-        <Unlock
-          pin={lock.hello}
-          askPin
-          onUnlocked={() => apply(action)}
-          onCancel={() => setAsking(null)}
-        />
-      )}
-    </>
+    <div className={lock.has_password ? "row" : "row off"}>
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        type="checkbox"
+        role="switch"
+        checked={on}
+        disabled={!lock.has_password || busy}
+        onChange={guarded(action)}
+      />
+    </div>
   );
 
   return (
-    <main className="settings">
+    <main className="settings" inert={covered}>
       <div>
         <section>
           <h2>Launching</h2>

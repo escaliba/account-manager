@@ -196,8 +196,10 @@ fn list(store: &Store) -> Result<Listing> {
 
 fn avatars(store: &Store, pictures: &Pictures) -> HashMap<u64, String> {
     let mut avatars = pictures.saved(Kind::Avatar);
-    let readable = store.readable_ids();
-    avatars.retain(|user_id, _| readable.contains(user_id));
+    let mut shown = store.readable_ids();
+    let groups = store.lock_view().groups.into_iter();
+    shown.extend(groups.flat_map(|it| it.accounts).map(|it| it.user_id));
+    avatars.retain(|user_id, _| shown.contains(user_id));
     avatars
 }
 

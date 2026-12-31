@@ -1,19 +1,17 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { unlock, unlockWithHello } from "./api";
+import { Icon } from "./Icon";
 import { PasswordField } from "./PasswordField";
-import logo from "./logo.png";
 
 const WINDOW_FIRST = 300;
 
 interface Props {
-  wholeApp?: boolean;
   pin: boolean;
   askPin: boolean;
-  onUnlocked: () => Promise<void> | void;
-  onCancel?: () => void;
+  onUnlocked: () => Promise<void>;
 }
 
-export function Unlock({ wholeApp, pin, askPin, onUnlocked, onCancel }: Props) {
+export function Unlock({ pin, askPin, onUnlocked }: Props) {
   const [password, setPassword] = useState("");
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,15 +46,7 @@ export function Unlock({ wholeApp, pin, askPin, onUnlocked, onCancel }: Props) {
   };
 
   return (
-    <form
-      className={wholeApp ? "locked" : "unlock"}
-      onSubmit={submit}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Escape") onCancel?.();
-      }}
-    >
-      {wholeApp && <img src={logo} alt="" draggable={false} />}
+    <form className="unlock" onSubmit={submit}>
       <div className="tools">
         <PasswordField
           label="App password"
@@ -79,7 +69,7 @@ export function Unlock({ wholeApp, pin, askPin, onUnlocked, onCancel }: Props) {
             disabled={busy}
             onClick={() => void attempt(unlockWithHello)}
           >
-            {wholeApp ? "Use Windows PIN" : "PIN"}
+            Use Windows PIN
           </button>
         )}
       </div>
@@ -87,5 +77,38 @@ export function Unlock({ wholeApp, pin, askPin, onUnlocked, onCancel }: Props) {
         {problem}
       </p>
     </form>
+  );
+}
+
+interface DialogProps {
+  title: string;
+  pin: boolean;
+  onUnlocked: () => Promise<void>;
+  onClose: () => void;
+}
+
+export function UnlockDialog({ title, pin, onUnlocked, onClose }: DialogProps) {
+  useEffect(() => {
+    const close = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    addEventListener("keydown", close);
+    return () => removeEventListener("keydown", close);
+  }, [onClose]);
+
+  return (
+    <div
+      className="veil"
+      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <div className="dialog" role="dialog" aria-modal aria-label={title}>
+        <header>
+          <Icon name="lock" />
+          <h2>{title}</h2>
+          <button type="button" className="bare" aria-label="Cancel" title="Cancel" onClick={onClose}>
+            <Icon name="close" />
+          </button>
+        </header>
+        <Unlock pin={pin} askPin onUnlocked={onUnlocked} />
+      </div>
+    </div>
   );
 }

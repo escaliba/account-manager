@@ -436,7 +436,7 @@ h3 {
   transition: transform var(--ease);
 }
 
-.heading[aria-expanded="false"]:not(.shut) > svg {
+.heading[aria-expanded="false"] > svg {
   transform: rotate(-90deg);
 }
 
@@ -473,24 +473,32 @@ h3 {
   bottom: -1px;
 }
 
-.unlock {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  padding: 7px 9px;
+.sealed,
+.sealed:hover:not(:disabled),
+.sealed:active:not(:disabled) {
+  width: 100%;
+  height: auto;
+  border: 0;
+  border-bottom: 1px solid rgb(255 255 255 / 4%);
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
 }
 
-.unlock .starred {
-  width: 200px;
+.sealed:hover:not(:disabled) {
+  background: rgb(255 255 255 / 2.5%);
 }
 
-:is(.unlock, .locked) .main {
-  flex: none;
+.sealed > span {
+  opacity: 0.4;
+  filter: grayscale(1);
+  transition: opacity var(--ease);
 }
 
-.unlock p {
-  font-size: 13px;
+.sealed:is(:hover, :focus-visible) > span {
+  opacity: 0.7;
 }
 
 h3 {
@@ -498,6 +506,7 @@ h3 {
 }
 
 [role="option"],
+.sealed,
 .games li:not(.group, .empty) {
   position: relative;
   display: grid;
@@ -776,6 +785,7 @@ h3 {
 }
 
 .settings h2 {
+  margin-bottom: 4px;
   padding-bottom: 7px;
   border-bottom: 1px solid var(--line);
 }
@@ -820,8 +830,13 @@ h3 {
   width: 200px;
 }
 
-.row > button {
+.row > button,
+.row .tools button {
   height: 26px;
+}
+
+.row .tools button {
+  min-width: 72px;
 }
 
 .row .bare {
@@ -850,58 +865,103 @@ h3 {
   color: var(--dim);
 }
 
-.settings .unlock {
-  padding: 0 0 6px;
-}
-
 .back {
   justify-self: start;
   width: 72px;
 }
 
-.locked {
+.unlock {
   display: flex;
-  flex: 1;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
+  gap: 10px;
+}
+
+.unlock .tools {
+  flex-direction: column;
+  gap: 9px;
+}
+
+.unlock :is(.starred, .main) {
+  flex: none;
+}
+
+.unlock :is(input, .tools > button) {
+  height: 38px;
+  font-size: 15px;
+}
+
+.unlock input {
+  padding-inline: 12px 40px;
+}
+
+.unlock .starred button {
+  width: 40px;
+  height: 38px;
+}
+
+.unlock p {
+  font-size: 13px;
+}
+
+.locked {
+  grid-template-columns: 320px;
+  gap: 24px;
+  place-content: center;
   padding-bottom: 32px;
 }
 
 .locked img {
   width: 76px;
   height: 76px;
-  margin-bottom: 10px;
-}
-
-.locked .tools {
-  flex-direction: column;
-  width: 320px;
-  gap: 9px;
-}
-
-.locked .starred {
-  flex: none;
-}
-
-.locked :is(input, .tools > button) {
-  height: 40px;
-  font-size: 15px;
-}
-
-.locked input {
-  padding-inline: 12px 40px;
-}
-
-.locked .starred button {
-  width: 40px;
-  height: 40px;
+  justify-self: center;
 }
 
 .locked p {
   min-height: 19px;
-  font-size: 13px;
+}
+
+.veil {
+  position: fixed;
+  z-index: 1;
+  inset: 42px 0 0;
+  display: grid;
+  place-items: center;
+  padding-bottom: 42px;
+  background: rgb(5 5 6 / 70%);
+}
+
+.dialog {
+  width: 340px;
+  padding: 12px 18px 18px;
+  border: 1px solid var(--line-lit);
+  border-radius: 3px;
+  background: var(--ground);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 60%);
+}
+
+.dialog header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  margin-bottom: 12px;
+  color: var(--dim);
+}
+
+.dialog h2 {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.dialog header button {
+  margin-right: -7px;
+}
+
+.dialog p:empty {
+  display: none;
 }
 
 .menu {
