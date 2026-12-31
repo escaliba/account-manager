@@ -28,14 +28,19 @@ await $`git fetch -q origin main`;
 const commit = (await $`git rev-parse HEAD`.text()).trim();
 if (commit !== (await $`git rev-parse origin/main`.text()).trim()) stop("Push first");
 
-const ask = `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-(Get-Credential -UserName 'Update key' -Message 'Password of the update key').GetNetworkCredential().Password`;
-const password = (await $`powershell -NoProfile -Command ${ask}`.text()).replace(/\r?\n$/, "");
-if (!password) stop("The update key needs its password");
+const { UPDATE_KEY_PASSWORD: password, ...env } = process.env;
+if (!password) {
+  const ask = `$typed = Read-Host 'Password of the update key' -AsSecureString
+$env:UPDATE_KEY_PASSWORD = [Net.NetworkCredential]::new('', $typed).Password
+if ($env:UPDATE_KEY_PASSWORD) { bun scripts/release.ts ${process.argv.slice(2).join(" ")} }
+exit $LASTEXITCODE`;
+  const stdio: ["inherit", "inherit", "inherit"] = ["inherit", "inherit", "inherit"];
+  process.exit(Bun.spawnSync(["powershell", "-NoProfile", "-Command", ask], { stdio }).exitCode);
+}
 // apart from the build, so none of the packages used there can read the key
 const sign = (file: string) =>
   $`bun run tauri signer sign --app-version ${version} ${file}`.quiet().env({
-    ...process.env,
+    ...env,
     TAURI_SIGNING_PRIVATE_KEY_PATH: KEY,
     TAURI_SIGNING_PRIVATE_KEY_PASSWORD: password,
   });
@@ -45,7 +50,7 @@ await sign(sample).catch(() => stop("Wrong password"));
 
 const unsigned = JSON.stringify({ bundle: { createUpdaterArtifacts: false } });
 await $`bun run tauri build --bundles nsis --config ${unsigned}`.env({
-  ...process.env,
+  ...env,
   // file paths end up in the exe, and they have the Windows user name in them
   CARGO_ENCODED_RUSTFLAGS: `--remap-path-prefix=${homedir()}=~`,
 });
