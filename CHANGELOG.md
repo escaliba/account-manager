@@ -1,3 +1,7 @@
+## 0.17.0 (2026-12-31)
+- Text size, in Settings under Themes
+- Your own title for the window, there too
+
 ## 0.16.0 (2026-12-31)
 - Now called Escaliba Account Manager, with a new logo
 - Find a player in the server list by username
