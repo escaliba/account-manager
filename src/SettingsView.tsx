@@ -7,16 +7,22 @@ import {
 import {
   type Lock,
   type Looks,
+  type Restored,
   type Settings,
   copyApiPassword,
   hasHello,
   loadSettings,
   lockWholeApp,
+  openFolder,
+  pickBackup,
   saveSettings,
   useHello as wantHello,
 } from "./api";
+import { BackupForm } from "./BackupForm";
 import { Icon } from "./Icon";
+import { LogView } from "./LogView";
 import { PasswordForm } from "./PasswordForm";
+import { ReleasesTab } from "./ReleasesTab";
 import { ThemesTab } from "./ThemesTab";
 import { useStored } from "./useStored";
 
@@ -25,18 +31,20 @@ type Toggle = {
 }[keyof Settings];
 const TABS = {
   launching: "Launching",
-  api: "API",
   security: "Security",
   accounts: "Accounts",
   themes: "Themes",
+  developer: "Developer",
+  releases: "Releases",
 };
-type Tab = keyof typeof TABS;
+export type Tab = keyof typeof TABS;
 const ICONS = {
   launching: "play",
-  api: "code",
   security: "shield",
   accounts: "person",
   themes: "drop",
+  developer: "code",
+  releases: "download",
 } as const;
 const NAMES = Object.keys(TABS) as Tab[];
 
@@ -47,7 +55,9 @@ interface Props {
   lock: Lock;
   looks: Looks;
   onLooks: (looks: Looks, typing?: boolean) => void;
+  opens: Tab | null;
   setsPassword: boolean;
+  playing: boolean;
   forGroup: string | null;
   hidden: boolean;
   covered: boolean;
@@ -56,21 +66,28 @@ interface Props {
   onSaved: () => void;
   onLockChanged: () => Promise<void>;
   onPassword: () => Promise<void>;
+  onRestored: () => Promise<void>;
   onClose: () => void;
 }
+
+const count = (accounts: number) => (accounts === 1 ? "1 account" : `${accounts} accounts`);
 
 export function SettingsView(props: Props) {
   const { problem, lock, setsPassword, forGroup, hidden, onError, onSaved, onClose } = props;
   const { covered, looks, onLooks, onUnlock, onLockChanged, onPassword } = props;
+  const { opens, playing, onRestored } = props;
   const [lastTab, setLastTab] = useStored("settings-tab");
   const [tab, setTab] = useState<Tab>(
-    setsPassword ? "security" : (NAMES.find((it) => it === lastTab) ?? "launching"),
+    opens ?? NAMES.find((it) => it === lastTab) ?? "launching",
   );
   const [settings, setSettings] = useState<Settings | null>(null);
   const [copied, setCopied] = useState(false);
   const [form, setForm] = useState<"set" | "change" | "remove" | null>(setsPassword ? "set" : null);
   const [hasPin, setHasPin] = useState(lock.hello);
   const [busy, setBusy] = useState(false);
+  const [backup, setBackup] = useState<{ file: string | null } | null>(null);
+  const [outcome, setOutcome] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
 
   useEffect(() => {
     loadSettings().then(setSettings, onError);
@@ -165,9 +182,32 @@ export function SettingsView(props: Props) {
     }
   };
 
-  const guarded = (action: "start" | "pin") => () => {
-    if (lock.locked) onUnlock(() => apply(action));
-    else void apply(action);
+  const unlockedFirst = (work: () => Promise<void>) => () => {
+    if (lock.locked) onUnlock(work);
+    else void work();
+  };
+  const startSaving = unlockedFirst(async () => {
+    setOutcome(null);
+    setBackup({ file: null });
+  });
+  const startRestoring = unlockedFirst(async () => {
+    setOutcome(null);
+    try {
+      const file = await pickBackup();
+      if (file !== null) setBackup({ file });
+    } catch (error) {
+      onError(error);
+    }
+  });
+  const restored = async ({ added, known, unlocked }: Restored) => {
+    setBackup(null);
+    const kept = known > 0 ? `, ${known} you already had` : "";
+    const [first] = unlocked;
+    const opened = unlocked.length > 1 ? `${unlocked.length} groups aren't` : `${first} isn't`;
+    const locks = unlocked.length > 0 ? `. ${opened} locked on this PC yet` : "";
+    setOutcome(`Added ${count(added)}${kept}${locks}`);
+    await onRestored();
+    setSettings(await loadSettings());
   };
   const lockSwitch = (id: string, label: string, action: "start" | "pin", on: boolean) => (
     <div className={lock.has_password ? "row" : "row off"}>
@@ -178,7 +218,7 @@ export function SettingsView(props: Props) {
         role="switch"
         checked={on}
         disabled={!lock.has_password || busy}
-        onChange={guarded(action)}
+        onChange={unlockedFirst(() => apply(action))}
       />
     </div>
   );
@@ -187,6 +227,9 @@ export function SettingsView(props: Props) {
     setTab(next);
     setLastTab(next);
     setForm(null);
+    setBackup(null);
+    setOutcome(null);
+    setReading(false);
   };
   const step = (event: ReactKeyboardEvent) => {
     const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -240,7 +283,10 @@ export function SettingsView(props: Props) {
             {toggle("limit_fps", "FPS cap", false, number("fps", "FPS", !settings.limit_fps))}
           </>
         )}
-        {tab === "api" && (
+        {tab === "developer" && reading && (
+          <LogView onError={onError} onClose={() => setReading(false)} />
+        )}
+        {tab === "developer" && !reading && (
           <>
             {toggle(
               "api",
@@ -279,12 +325,61 @@ export function SettingsView(props: Props) {
             {toggle("api_accounts", "Can list accounts", !settings.api)}
             {toggle("api_launch", "Can launch accounts", !settings.api)}
             {toggle("api_edit", "Can edit descriptions", !settings.api)}
+            <div className="row wide">
+              <label htmlFor="launch_arguments">Launch arguments</label>
+              <input
+                key={settings.launch_arguments}
+                id="launch_arguments"
+                className="long"
+                defaultValue={settings.launch_arguments}
+                placeholder="key:value key=value"
+                title="key:value goes into the launch link, key=value into the server request"
+                maxLength={500}
+                spellCheck={false}
+                onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+                onBlur={(event) => {
+                  const text = event.target.value.trim();
+                  if (text !== settings.launch_arguments) void change({ launch_arguments: text });
+                }}
+              />
+            </div>
+            {toggle(
+              "debug",
+              <span className="about">
+                Debug mode<i>logs every request to a file</i>
+              </span>,
+            )}
+            <div className="row wide">
+              <span>Log</span>
+              <span className="tools">
+                <button type="button" onClick={() => void openFolder("roblox_logs").catch(onError)}>
+                  Roblox logs
+                </button>
+                <button type="button" onClick={() => void openFolder("app").catch(onError)}>
+                  App folder
+                </button>
+                <button type="button" onClick={() => setReading(true)}>
+                  Open
+                </button>
+              </span>
+            </div>
             {problem && <p className="failed">{problem}</p>}
           </>
         )}
         {tab === "security" && (
           <>
-            {form ? (
+            {backup ? (
+              <BackupForm
+                key={backup.file}
+                file={backup.file}
+                onSaved={(saved) => {
+                  setBackup(null);
+                  setOutcome(`Saved ${count(saved)}`);
+                }}
+                onRestored={restored}
+                onCancel={() => setBackup(null)}
+              />
+            ) : form ? (
               <PasswordForm
                 key={form}
                 mode={form}
@@ -324,7 +419,25 @@ export function SettingsView(props: Props) {
                     !lock.has_password || !settings.auto_lock,
                   ),
                 )}
-                {lock.has_password && lock.groups.length === 0 && (
+                <div className="row wide">
+                  <span className="about">
+                    Backup file<i>opens on any PC</i>
+                  </span>
+                  <span className="tools">
+                    <button type="button" onClick={startRestoring}>
+                      Restore
+                    </button>
+                    <button type="button" onClick={startSaving}>
+                      Save
+                    </button>
+                  </span>
+                </div>
+                {outcome && (
+                  <p role="status" className="hint">
+                    {outcome}
+                  </p>
+                )}
+                {!outcome && lock.has_password && lock.groups.length === 0 && (
                   <p className="hint">
                     Right-click a group to lock {lock.whole_app ? "it separately" : "only that one"}.
                   </p>
@@ -340,6 +453,14 @@ export function SettingsView(props: Props) {
           </>
         )}
         {tab === "themes" && <ThemesTab looks={looks} onLooks={onLooks} />}
+        {tab === "releases" && (
+          <ReleasesTab
+            automatic={toggle("auto_update", "Automatic updates")}
+            installsItself={settings.auto_update}
+            playing={playing}
+            onError={onError}
+          />
+        )}
       </section>
     </main>
   );

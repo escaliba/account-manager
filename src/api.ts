@@ -56,6 +56,7 @@ export interface Start extends Listing {
   avatars: Avatars;
   games: Games;
   looks: Looks;
+  updated: string | null;
 }
 
 export interface Report {
@@ -93,6 +94,7 @@ export interface Status {
   api_problem: string | null;
   live: Record<string, Live>;
   clients: Client[];
+  update: string | null;
 }
 
 export interface Client {
@@ -140,6 +142,25 @@ export interface Settings {
   api_accounts: boolean;
   api_launch: boolean;
   api_edit: boolean;
+  launch_arguments: string;
+  debug: boolean;
+  auto_update: boolean;
+}
+
+export interface Restored {
+  added: number;
+  known: number;
+  unlocked: string[];
+}
+
+export interface Update {
+  installed: boolean;
+  current: string;
+  state: "idle" | "checking" | "current" | "downloading" | "ready" | "failed";
+  version: string | null;
+  notes: string | null;
+  percent: number;
+  problem: string | null;
 }
 
 export interface Progress {
@@ -200,6 +221,22 @@ export const readClipboard = () => invoke<string | null>("read_clipboard");
 export const loadStatus = () => invoke<Status>("status");
 export const loadSettings = () => invoke<Settings>("settings");
 export const saveSettings = (settings: Settings) => invoke<Settings>("save_settings", { settings });
+
+export const readLog = (total: number) =>
+  invoke<{ total: number; lines: string[] }>("read_log", { total });
+export const copyLog = () => invoke<void>("copy_log");
+export const openFolder = (folder: "app" | "roblox_logs") =>
+  invoke<void>("open_folder", { folder });
+
+export const saveBackup = (password: string) =>
+  invoke<number | null>("save_backup", { password });
+export const pickBackup = () => invoke<string | null>("pick_backup");
+export const restoreBackup = (password: string) =>
+  invoke<Restored>("restore_backup", { password });
+
+export const loadUpdate = () => invoke<Update>("update_state");
+export const checkUpdate = () => invoke<void>("check_update");
+export const installUpdate = () => invoke<void>("install_update");
 
 export const saveLooks = (looks: Looks) => invoke<void>("save_looks", { looks });
 export const copyTheme = (theme: Theme) => invoke<void>("copy_theme", { theme });

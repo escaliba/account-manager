@@ -100,12 +100,14 @@ svg {
   stroke-linejoin: round;
 }
 
-.pane > ul {
+.pane > ul,
+.log {
   --text: var(--list-text, inherit);
   --dim: var(--list-dim, inherit);
   --bright: var(--list-bright, inherit);
   --wash: var(--list-wash, inherit);
   --red-text: var(--list-red-text, inherit);
+  --green: var(--list-green, inherit);
 }
 
 :is([role="option"], [role="tab"])[aria-selected="true"],
@@ -1010,7 +1012,8 @@ h3 {
   background: var(--accent);
 }
 
-.themes {
+.themes,
+.whole {
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -1165,7 +1168,7 @@ h4 {
   height: 35px;
 }
 
-.panel > .row {
+:is(.panel, .whole) > .row {
   border-bottom: 1px solid color-mix(in srgb, var(--wash) 5%, transparent);
 }
 
@@ -1208,6 +1211,103 @@ h4 {
 .row select {
   height: 26px;
   white-space: nowrap;
+}
+
+.row .between {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.about {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.row.wide > .long {
+  width: 200px;
+}
+
+.log,
+.releases {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.log {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--list);
+  color: var(--text);
+  font: 12px/1.5 Consolas, monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.log p {
+  padding-left: 10ch;
+  text-indent: -10ch;
+}
+
+.log :is(time, i, b) {
+  font-size: inherit;
+}
+
+.log time {
+  color: var(--dim);
+}
+
+.log .good {
+  color: var(--green);
+}
+
+.log .bad {
+  color: var(--red-text);
+}
+
+.panel > .row + p,
+.whole > p {
+  margin-top: 9px;
+}
+
+.whole > .actions p {
+  text-align: left;
+}
+
+.whole > .actions .main {
+  flex: none;
+}
+
+.releases {
+  margin: 12px -10px 0 0;
+  padding-right: 10px;
+}
+
+.releases h4 {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.releases b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.releases ul {
+  margin: 0 0 14px;
+  padding: 0 0 0 16px;
+  list-style: disc;
+}
+
+.releases li {
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .row > button,
@@ -1495,6 +1595,20 @@ footer.launching::after {
   animation-duration: 1.4s;
 }
 
+footer .fresh {
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--green);
+  font-size: 13px;
+}
+
+footer .fresh:is(:hover, :active):not(:disabled) {
+  background: none;
+  color: var(--bright);
+}
+
 .launches {
   flex: 1;
   min-width: 0;
@@ -1665,6 +1779,10 @@ footer.launching::after {
 [data-boxed] .panel {
   margin-right: 0;
   overflow: visible;
+}
+
+[data-boxed] .panel > :is(.whole, .themes) {
+  height: calc(100% - 10px);
 }
 
 [data-boxed] :is(.play, .panel) h2 {

@@ -83,6 +83,13 @@ impl<T: Stored> Vault<T> {
         self.files.forget_copies();
     }
 
+    pub fn keep_before_update(&self, version: &str) -> Result<()> {
+        // nothing can be saved in the middle of the copy
+        let _still = self.value();
+        let kept = self.files.keep_before_update(version);
+        kept.map_err(|error| Error::StoreWrite(error.to_string()))
+    }
+
     fn replace<R>(
         &self,
         edit: impl FnOnce(&mut T) -> Result<R>,

@@ -40,6 +40,15 @@ const COMMANDS: &[&str] = &[
     "remove_favorite",
     "search_games",
     "place_info",
+    "read_log",
+    "copy_log",
+    "open_folder",
+    "save_backup",
+    "pick_backup",
+    "restore_backup",
+    "update_state",
+    "check_update",
+    "install_update",
 ];
 
 fn main() {

@@ -5,6 +5,7 @@ use rand::distr::{Alphanumeric, SampleString};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::launch::Extra;
 use crate::shape::Shape;
 use crate::target::{Destination, Target, parse_place};
 use crate::theme::Looks;
@@ -12,6 +13,7 @@ use crate::vault::Vault;
 
 const MOST_RECENT: usize = 10;
 const DAYS_KEPT: usize = 7;
+const LONGEST_ARGUMENTS: usize = 500;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,6 +35,9 @@ pub struct Settings {
     pub api_accounts: bool,
     pub api_launch: bool,
     pub api_edit: bool,
+    pub launch_arguments: String,
+    pub debug: bool,
+    pub auto_update: bool,
 }
 
 impl Default for Settings {
@@ -55,6 +60,9 @@ impl Default for Settings {
             api_accounts: true,
             api_launch: true,
             api_edit: false,
+            launch_arguments: String::new(),
+            debug: false,
+            auto_update: true,
         }
     }
 }
@@ -73,6 +81,10 @@ impl Settings {
         if self.api_port < 1024 {
             return Err(Error::BadSetting("Port goes from 1024 to 65535"));
         }
+        if self.launch_arguments.len() > LONGEST_ARGUMENTS {
+            return Err(Error::BadSetting("Those launch arguments are too long"));
+        }
+        Extra::read(&self.launch_arguments)?;
         if self.api_password.is_empty() {
             self.api_password = Alphanumeric.sample_string(&mut rand::rng(), 20);
         }
@@ -136,6 +148,7 @@ pub struct Saved {
     pub recent: Vec<Game>,
     pub window: Option<Shape>,
     pub looks: Looks,
+    pub version: String,
 }
 
 impl Saved {
@@ -166,6 +179,19 @@ impl Prefs {
 
     pub fn restored(&self) -> bool {
         self.0.restored()
+    }
+
+    pub fn keep_before_update(&self, version: &str) -> Result<()> {
+        self.0.keep_before_update(version)
+    }
+
+    pub fn is_updated_to(&self, version: &str) -> bool {
+        let before = self.0.look(|saved| saved.version.clone());
+        let before = before.unwrap_or_default();
+        if before != version {
+            let _ = self.0.edit(|saved| saved.version = version.to_owned());
+        }
+        !before.is_empty() && before != version
     }
 
     pub fn get(&self) -> Result<Saved> {
@@ -200,6 +226,24 @@ impl Prefs {
 
     pub fn save_looks(&self, looks: Looks) -> Result<()> {
         self.0.edit(|saved| saved.looks = looks)
+    }
+
+    pub fn bring_in(&self, other: Saved, everything: bool) -> Result<()> {
+        let (settings, looks) = (other.settings.checked()?, other.looks.checked()?);
+        self.0.edit(|saved| {
+            for game in other.favorites {
+                if saved.favorites.iter().all(|it| it.text != game.text) {
+                    saved.favorites.push(game);
+                }
+            }
+            saved.looks.add(looks.own);
+            if everything {
+                saved.settings = settings;
+                saved.recent = other.recent;
+                saved.looks.chosen = looks.chosen;
+                saved.looks.ground = looks.ground;
+            }
+        })
     }
 
     pub fn add_favorite(&self, text: &str) -> Result<()> {

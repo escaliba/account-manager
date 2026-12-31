@@ -1,6 +1,7 @@
 mod actions;
 mod add;
 mod api;
+mod backup;
 mod browser;
 mod clipboard;
 mod dpapi;
@@ -12,6 +13,7 @@ mod hello;
 mod import;
 mod inside;
 mod instance;
+mod journal;
 mod launch;
 mod locking;
 mod login;
@@ -27,6 +29,7 @@ mod store;
 mod target;
 mod theme;
 mod titles;
+mod update;
 mod vault;
 mod watch;
 mod wipe;
@@ -36,16 +39,20 @@ use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tauri::async_runtime::spawn;
+use tauri::async_runtime::{spawn, spawn_blocking};
 use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime, State, WebviewWindow, WindowEvent};
 use tokio::time::sleep;
+use windows::Wdk::System::SystemServices::RtlGetVersion;
+use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
 use windows::core::{HSTRING, w};
 
 use api::Api;
+use backup::{Picked, Restored};
 use error::{Error, Result};
 use inside::{Layout, Part};
 use instance::Locks;
+use journal::News;
 use pictures::{Kind, Pictures};
 use prefs::{Game, Prefs, Saved, Settings};
 use queue::Queue;
@@ -55,6 +62,7 @@ use signin::SignInFiles;
 use store::{Account, LockView, Store};
 use target::{Destination, Target};
 use theme::{Looks, Theme};
+use update::Updates;
 use watch::{Busy, Live, Watch};
 
 #[global_allocator]
@@ -111,6 +119,7 @@ struct Status {
     api_port: Option<u16>,
     api_problem: Option<String>,
     live: HashMap<u64, Live>,
+    update: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -135,6 +144,7 @@ struct Start {
     avatars: HashMap<u64, String>,
     games: Games,
     looks: Looks,
+    updated: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -193,7 +203,13 @@ fn details(store: &Store, user_ids: &[u64], what: Detail) -> Result<Vec<String>>
 }
 
 #[tauri::command(async)]
-fn start(store: State<'_, Store>, prefs: State<'_, Prefs>, pictures: State<'_, Pictures>) -> Start {
+fn start(
+    store: State<'_, Store>,
+    prefs: State<'_, Prefs>,
+    pictures: State<'_, Pictures>,
+    updates: State<'_, Updates>,
+) -> Start {
+    let app_locked = store.lock_view().app_locked;
     let (listing, saved) = (list(&store), prefs.get());
     let problem = match (&listing, &saved) {
         (Err(error), _) | (_, Err(error)) => Some(error.to_string()),
@@ -205,6 +221,7 @@ fn start(store: State<'_, Store>, prefs: State<'_, Prefs>, pictures: State<'_, P
     Start {
         avatars: avatars(&store, &pictures),
         looks: prefs.looks(),
+        updated: (!app_locked).then(|| updates.take_news()).flatten(),
         problem,
         listing: listing.unwrap_or_else(|_| Listing {
             accounts: Vec::new(),
@@ -501,6 +518,7 @@ fn status(
     api: State<'_, Api>,
     store: State<'_, Store>,
     watch: State<'_, Watch>,
+    updates: State<'_, Updates>,
 ) -> Status {
     let settings = prefs.settings();
     let mut owners: HashMap<u64, u64> = HashMap::new();
@@ -524,6 +542,7 @@ fn status(
         api_port: settings.api.then_some(settings.api_port),
         api_problem: api.problem(),
         live: watch.live(settings.rejoin, &store.readable_ids()),
+        update: updates.ready(),
     }
 }
 
@@ -539,7 +558,81 @@ async fn save_settings<R: Runtime>(app: AppHandle<R>, settings: Settings) -> Res
     if (before.api, before.api_port) != (settings.api, settings.api_port) {
         app.state::<Api>().apply(&app, &settings).await;
     }
+    if before.debug != settings.debug {
+        set_debug(&app, settings.debug);
+    }
     Ok(settings)
+}
+
+fn set_debug<R: Runtime>(app: &AppHandle<R>, wanted: bool) {
+    let folder = app.path().app_local_data_dir().ok();
+    journal::debug(folder.as_deref().filter(|_| wanted));
+}
+
+#[tauri::command]
+fn read_log(total: usize) -> News {
+    journal::since(total)
+}
+
+#[tauri::command(async)]
+fn copy_log() -> Result<()> {
+    clipboard::copy(&journal::all(), false).map_err(Error::Clipboard)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Folder {
+    App,
+    RobloxLogs,
+}
+
+#[tauri::command(async)]
+fn open_folder<R: Runtime>(app: AppHandle<R>, folder: Folder) -> Result<()> {
+    let path = match folder {
+        Folder::App => app.path().app_local_data_dir()?,
+        Folder::RobloxLogs => actions::roblox_folder(&app)?.join("logs"),
+    };
+    launch::open(&HSTRING::from(path.as_path())).map_err(Error::Folder)
+}
+
+#[tauri::command(async)]
+fn save_backup<R: Runtime>(window: WebviewWindow<R>, password: String) -> Result<Option<usize>> {
+    backup::save(&window, &password)
+}
+
+#[tauri::command(async)]
+fn pick_backup<R: Runtime>(window: WebviewWindow<R>) -> Result<Option<String>> {
+    backup::pick(&window)
+}
+
+#[tauri::command]
+async fn restore_backup<R: Runtime>(
+    window: WebviewWindow<R>,
+    password: String,
+) -> Result<Restored> {
+    let app = window.app_handle().clone();
+    let restored = spawn_blocking(move || backup::restore(&window, &password)).await??;
+    let settings = app.state::<Prefs>().settings();
+    app.state::<Api>().apply(&app, &settings).await;
+    set_debug(&app, settings.debug);
+    app.state::<Watch>().look_soon();
+    Ok(restored)
+}
+
+#[tauri::command]
+fn update_state(updates: State<'_, Updates>) -> update::View {
+    updates.view()
+}
+
+#[tauri::command]
+async fn check_update<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+    update::check(&app).await;
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn install_update<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+    update::install(&app, true)
 }
 
 #[tauri::command(async)]
@@ -709,7 +802,16 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         rename_favorite,
         remove_favorite,
         search_games,
-        place_info
+        place_info,
+        read_log,
+        copy_log,
+        open_folder,
+        save_backup,
+        pick_backup,
+        restore_backup,
+        update_state,
+        check_update,
+        install_update
     ])
 }
 
@@ -720,6 +822,23 @@ fn settle_in(folder: PathBuf) -> std::result::Result<folder::Claim, String> {
     folder::take_over(&folder)
         .map_err(|error| format!("Your accounts couldn't be moved to their new folder: {error}"))?;
     Ok(claim)
+}
+
+fn windows_build() -> u32 {
+    let mut version = OSVERSIONINFOW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    let _ = unsafe { RtlGetVersion(&mut version) };
+    version.dwBuildNumber
+}
+
+fn log_panics() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        journal::note(format!("Crashed: {panic}"));
+        usual(panic);
+    }));
 }
 
 fn complain(problem: &str) {
@@ -737,14 +856,28 @@ pub fn run() {
             }
         },
     ));
+    let first = first.plugin(tauri_plugin_updater::Builder::new().build());
     let app = with_commands(first)
         .setup(|app| {
             let handle = app.handle().clone();
             let folder = app.path().app_local_data_dir()?;
             let _ = std::fs::remove_dir_all(browser::folder(&handle)?);
-            let prefs = Prefs::open(folder.join("settings.dat"));
+            let saved = folder.join("settings.dat");
+            let is_new = !saved.exists();
+            let prefs = Prefs::open(saved);
+            if is_new {
+                let _ = prefs.save_looks(Looks::for_new(theme::windows_is_light()));
+            }
             let (settings, shape) = (prefs.settings(), prefs.window());
             let ground = prefs.looks().ground();
+            journal::note(format!(
+                "Account Manager {}, Windows build {}, WebView2 {}",
+                app.package_info().version,
+                windows_build(),
+                tauri::webview_version().unwrap_or_default()
+            ));
+            set_debug(&handle, settings.debug);
+            log_panics();
             let locks = Locks::new();
             locks.set(settings.multi);
             app.manage(locks);
@@ -756,10 +889,14 @@ pub fn run() {
             app.manage(Resizes::default());
             app.manage(SignInFiles::new(&actions::roblox_folder(&handle)?));
             app.manage(Watch::default());
+            app.manage(Picked::default());
+            app.manage(Updates::new(&handle));
+            update::install_kept(&handle);
             let (queue, worker) = actions::queue(&handle);
             app.manage(queue);
             spawn(worker);
             spawn(watch::run(handle.clone()));
+            spawn(update::run(handle.clone()));
             if let Some(window) = app.get_webview_window("main") {
                 if ground.is_some() {
                     let _ = window.set_background_color(ground);
@@ -795,9 +932,10 @@ pub fn run() {
         Ok(Err(problem)) => return complain(&problem),
         Err(error) => return complain(&error.to_string()),
     };
-    app.run(|_app, event| {
+    app.run(|app, event| {
         if matches!(event, RunEvent::Exit) {
             clipboard::clear_secret();
+            update::install_on_exit(app);
         }
     });
 }

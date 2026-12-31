@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { Theme } from "./api";
 import { COLORS, FONTS, ROUNDEST, adjustsText } from "./theme";
+import { useLeave } from "./useLeave";
 
 interface Props {
   theme: Theme;
@@ -88,17 +89,7 @@ function Sample() {
 }
 
 export function ThemeEditor({ theme, isNew, onEdit, onCancel, onDone }: Props) {
-  const done = useRef(onDone);
-  done.current = onDone;
-  useEffect(() => {
-    const leave = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || document.querySelector("select:open")) return;
-      event.stopPropagation();
-      done.current();
-    };
-    addEventListener("keydown", leave, true);
-    return () => removeEventListener("keydown", leave, true);
-  }, []);
+  useLeave(onDone);
 
   return (
     <div className="editor">

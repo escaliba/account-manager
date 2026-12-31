@@ -13,7 +13,7 @@ use crate::signin::SignInFiles;
 use crate::store::{Account, Store};
 use crate::target::{self, Destination, Target};
 use crate::watch::Watch;
-use crate::{fps, instance, launch};
+use crate::{fps, instance, journal, launch};
 
 const ASYNC_GAP: Duration = Duration::from_secs(1);
 const SHUFFLE_PAGES: usize = 3;
@@ -134,6 +134,9 @@ pub fn queue<R: Runtime>(app: &AppHandle<R>) -> (Queue, impl Future<Output = ()>
         },
         move |user_id, target| Box::pin(launch(launcher.clone(), user_id, target)),
         move |progress| {
+            let who = journal::who(progress.user_id);
+            let why = progress.message.as_deref().unwrap_or_default();
+            journal::note(format!("{who} {} {why}", progress.state.name()).trim_end());
             let _ = reporter.emit_to("main", "launch", progress);
         },
     )
@@ -159,12 +162,13 @@ async fn launch<R: Runtime>(
     let close_old = settings.close_old || watch.is_dropped(user_id);
     let folder = roblox_folder(&app)?;
     let limit = settings.limit_fps.then_some(settings.fps);
+    let extra = launch::Extra::read(&settings.launch_arguments)?;
     let started = tauri::async_runtime::spawn_blocking(move || {
         if close_old {
             instance::close(|client| client.tracker_id == account.tracker_id);
         }
         let fps = limit.map(|cap| fps::apply(&folder, cap));
-        launch::start(&ticket, &target, account.tracker_id).map(|()| fps)
+        launch::start(&ticket, &target, account.tracker_id, &extra).map(|()| fps)
     });
     let fps = started.await??;
     app.state::<Store>()

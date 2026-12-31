@@ -4,10 +4,12 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::error::{Error, Result};
 use crate::import::{self, Entry};
+use crate::journal;
 use crate::login::{self, Typed};
 use crate::prefs::Prefs;
 use crate::roblox::{Roblox, User};
 use crate::store::{Account, Store};
+use crate::watch::Watch;
 
 const CHECKS_AT_ONCE: usize = 4;
 
@@ -42,14 +44,19 @@ fn save<R: Runtime>(
     password: Option<String>,
 ) -> Result<Account> {
     let keep = app.state::<Prefs>().settings().save_passwords;
-    app.state::<Store>()
-        .log_in(user, cookie, password.filter(|_| keep))
+    let password = password.filter(|_| keep);
+    let account = app.state::<Store>().log_in(user, cookie, password)?;
+    app.state::<Watch>().logged_in(account.user_id);
+    journal::note(format!("{} logged in", journal::who(account.user_id)));
+    Ok(account)
 }
 
 pub async fn log_in<R: Runtime>(app: &AppHandle<R>, typed: Option<Typed>) -> Result<Account> {
     app.state::<Store>().can_add()?;
     let roblox = app.state::<Roblox>();
-    let (user, cookie, password) = login::run(app, &roblox, typed).await?;
+    let (user, cookie, password) = login::run(app, &roblox, typed)
+        .await
+        .inspect_err(|error| journal::note(format!("Login ended: {error}")))?;
     save(app, user, cookie, password)
 }
 

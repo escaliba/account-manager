@@ -11,6 +11,7 @@ use tokio::time::sleep;
 use url::Url;
 
 use crate::error::{Error, Result};
+use crate::journal;
 use crate::target::{Share, Target, is_code, is_job_id};
 
 pub const COOKIE_NAME: &str = ".ROBLOSECURITY";
@@ -529,6 +530,11 @@ fn signed(request: RequestBuilder, cookie: &str) -> RequestBuilder {
 }
 
 fn accepted(response: Response, action: &'static str) -> Result<Response> {
+    journal::detail(|| {
+        let (address, status) = (response.url(), response.status().as_u16());
+        let host = address.host_str().unwrap_or_default();
+        format!("{status} {host}{} ({action})", address.path())
+    });
     match response.status() {
         status if status.is_success() => Ok(response),
         StatusCode::UNAUTHORIZED => Err(Error::SignedOut),

@@ -49,6 +49,15 @@
     "allow-rename-favorite",
     "allow-remove-favorite",
     "allow-search-games",
-    "allow-place-info"
+    "allow-place-info",
+    "allow-read-log",
+    "allow-copy-log",
+    "allow-open-folder",
+    "allow-save-backup",
+    "allow-pick-backup",
+    "allow-restore-backup",
+    "allow-update-state",
+    "allow-check-update",
+    "allow-install-update"
   ]
 }

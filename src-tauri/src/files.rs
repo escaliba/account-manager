@@ -144,9 +144,7 @@ impl Files {
     }
 
     fn keep_today(&self) {
-        let now = unsafe { GetLocalTime() };
-        let day = format!("{:04}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay);
-        let copy = self.folder().join(format!("{}-{day}.dat", self.stem()));
+        let copy = self.dated("");
         if copy.exists() {
             return;
         }
@@ -158,6 +156,28 @@ impl Files {
                 let _ = fs::remove_file(old);
             }
         }
+    }
+
+    // sorts after the copy of that day, which is older
+    pub fn keep_before_update(&self, version: &str) -> std::io::Result<()> {
+        let current = match fs::read(&self.path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            current => current?,
+        };
+        fs::create_dir_all(self.folder())?;
+        let copy = self.dated(&format!("_{version}"));
+        fs::write(&copy, &current)?;
+        match fs::read(&copy)? == current {
+            true => Ok(()),
+            false => Err(std::io::Error::other("the disk returned different data")),
+        }
+    }
+
+    fn dated(&self, mark: &str) -> PathBuf {
+        let now = unsafe { GetLocalTime() };
+        let day = format!("{:04}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay);
+        let name = format!("{}-{day}{mark}.dat", self.stem());
+        self.folder().join(name)
     }
 
     fn stem(&self) -> String {
@@ -255,5 +275,21 @@ mod tests {
         assert!(files.daily().is_empty());
         let (new, last) = (fs::read(&files.path), fs::read(files.last()));
         assert_eq!(new.unwrap(), last.unwrap());
+    }
+
+    #[test]
+    fn an_update_keeps_a_copy_that_a_new_password_removes() {
+        let folder = tempfile::tempdir().unwrap();
+        let files = Files::new(folder.path().join("accounts.dat"), 7);
+        files.keep_before_update("0.13.0").unwrap();
+        assert!(files.copies().iter().all(|it| !it.exists()));
+        files.write(b"first").unwrap();
+        files.write(b"second").unwrap();
+        files.keep_before_update("0.13.0").unwrap();
+        let newest = files.daily().pop().unwrap();
+        assert!(newest.to_string_lossy().ends_with("_0.13.0.dat"));
+        assert_eq!(fs::read(&newest).unwrap(), fs::read(&files.path).unwrap());
+        files.forget_copies();
+        assert!(!newest.exists());
     }
 }

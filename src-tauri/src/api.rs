@@ -12,6 +12,7 @@ use tokio::net::TcpListener;
 
 use crate::actions;
 use crate::error::{Error, Result};
+use crate::journal;
 use crate::prefs::{Prefs, Settings};
 use crate::store::{Account, Store};
 use crate::target::{Target, is_code};
@@ -39,7 +40,10 @@ impl Api {
                 *server = running;
                 *problem = None;
             }
-            Err(_) => *problem = Some(format!("Port {} is taken", settings.api_port)),
+            Err(error) => {
+                journal::note(format!("API can't use port {}: {error}", settings.api_port));
+                *problem = Some(format!("Port {} is taken", settings.api_port));
+            }
         }
     }
 
@@ -111,6 +115,7 @@ async fn handle<R: Runtime>(
             .await
             .unwrap_or_else(|error| refused(error.to_string()))
     };
+    journal::detail(|| format!("API {path}: {}", answer.status.as_u16()));
     let success = answer.status.is_success();
     let text = match v2 {
         true => json!({ "Success": success, "Message": answer.text }).to_string(),

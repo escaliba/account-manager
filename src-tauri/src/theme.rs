@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::window::Color;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::core::w;
 
 use crate::error::{Error, Result};
 
@@ -7,6 +9,23 @@ const MOST_THEMES: usize = 50;
 const LONGEST_NAME: usize = 40;
 const ROUNDEST: u8 = 12;
 const HIGHLIGHT: &str = "#0078d7";
+
+pub fn windows_is_light() -> bool {
+    let mut light = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut light).cast()),
+            Some(&mut size),
+        )
+    };
+    read.is_ok() && light == 1
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -58,6 +77,17 @@ pub struct Looks {
 }
 
 impl Looks {
+    pub fn for_new(light: bool) -> Self {
+        match light {
+            true => Self {
+                chosen: "clumsy".into(),
+                ground: "#f0f0f0".into(),
+                ..Self::default()
+            },
+            false => Self::default(),
+        }
+    }
+
     pub fn checked(mut self) -> Result<Self> {
         if self.own.len() > MOST_THEMES {
             return Err(Error::BadSetting("50 themes is the most"));
@@ -65,6 +95,15 @@ impl Looks {
         let own = self.own.into_iter().map(Theme::checked);
         self.own = own.collect::<Result<_>>()?;
         Ok(self)
+    }
+
+    pub fn add(&mut self, themes: Vec<Theme>) {
+        for theme in themes {
+            let is_new = self.own.iter().all(|it| it.id != theme.id);
+            if is_new && self.own.len() < MOST_THEMES {
+                self.own.push(theme);
+            }
+        }
     }
 
     pub fn ground(&self) -> Option<Color> {

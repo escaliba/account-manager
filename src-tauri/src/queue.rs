@@ -30,6 +30,19 @@ pub enum State {
     Stopped,
 }
 
+impl State {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Waiting => "waits for its launch",
+            Self::Launching => "is launching",
+            Self::Limited => "is rate limited, trying again",
+            Self::Done => "launched",
+            Self::Failed => "failed to launch:",
+            Self::Stopped => "launch cancelled",
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 pub struct Progress {
     pub user_id: u64,

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::backup::{Contents, Restored};
 use crate::error::{Error, Result};
 use crate::hello::Hello;
 use crate::inside::{Group, Inside, Layout, Lock, Opened, Part};
@@ -62,6 +63,10 @@ impl Store {
 
     pub fn restored(&self) -> bool {
         self.0.restored()
+    }
+
+    pub fn keep_before_update(&self, version: &str) -> Result<()> {
+        self.0.keep_before_update(version)
     }
 
     pub fn lock_view(&self) -> LockView {
@@ -241,6 +246,51 @@ impl Store {
         self.change(|accounts| {
             accounts.retain(|account| !user_ids.contains(&account.user_id));
             Ok(())
+        })
+    }
+
+    pub fn everything(&self) -> Result<Contents> {
+        self.0.look(|inside| match inside.lock.is_locked() {
+            true => Err(Error::Locked),
+            false => Ok(Contents {
+                accounts: inside.accounts.clone(),
+                locked_groups: inside.locked_groups.clone(),
+                layout: inside.layout.clone(),
+                ..Contents::default()
+            }),
+        })?
+    }
+
+    pub fn bring_in(&self, contents: Contents) -> Result<Restored> {
+        self.update(|inside| {
+            if inside.lock.is_locked() {
+                return Err(Error::Locked);
+            }
+            let had = |group: &String| inside.accounts.iter().any(|it| it.group() == group);
+            let mut groups = contents.locked_groups;
+            groups.retain(|group| !had(group));
+            let known: HashSet<u64> = inside.accounts.iter().map(|it| it.user_id).collect();
+            let mut fresh = contents.accounts;
+            let all = fresh.len();
+            fresh.retain(|it| !known.contains(&it.user_id));
+            groups.retain(|group| fresh.iter().any(|it| it.group() == group));
+            if inside.accounts.is_empty() {
+                inside.layout = contents.layout;
+            }
+            let added = fresh.len();
+            inside.accounts.extend(fresh);
+            let unlocked = match inside.lock {
+                Lock::Open(_) => {
+                    inside.locked_groups.extend(groups);
+                    Vec::new()
+                }
+                _ => groups,
+            };
+            Ok(Restored {
+                added,
+                known: all - added,
+                unlocked,
+            })
         })
     }
 

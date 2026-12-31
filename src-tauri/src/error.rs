@@ -4,7 +4,7 @@ use serde::{Serialize, Serializer};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("Signed out, add it again")]
+    #[error("Signed out, log in again")]
     SignedOut,
     #[error("That cookie doesn't work")]
     BadCookie,
@@ -72,6 +72,18 @@ pub enum Error {
     StoreUnreadable(String),
     #[error("Can't save: {0}")]
     StoreWrite(String),
+    #[error("That's not a backup file")]
+    NotBackup,
+    #[error("Can't read that file: {0}")]
+    BackupUnreadable(String),
+    #[error("{0} should look like key:value or key=value")]
+    BadArgument(String),
+    #[error("{0} is set by the app itself")]
+    TakenArgument(String),
+    #[error("{0}")]
+    Update(String),
+    #[error("Can't open that folder: {0}")]
+    Folder(windows::core::Error),
     #[error("Window error: {0}")]
     Window(#[from] tauri::Error),
 }

@@ -20,26 +20,27 @@ export const FONTS: Record<string, string> = {
 
 export const ROUNDEST = 12;
 
+export const DARK: Theme = {
+  id: "dark",
+  name: "Dark",
+  window: "#0b0b0c",
+  list: "#070708",
+  fields: "#070708",
+  buttons: "#101012",
+  text: "#dcdce0",
+  dim: "#9c9ca4",
+  lines: "#1f1f20",
+  accent: "#dcdce0",
+  radius: 3,
+  classic: false,
+  boxed: false,
+  font: "Segoe UI",
+};
+
 export const PRESETS: Theme[] = [
   {
-    id: "default",
-    name: "Default",
-    window: "#0b0b0c",
-    list: "#070708",
-    fields: "#070708",
-    buttons: "#101012",
-    text: "#dcdce0",
-    dim: "#9c9ca4",
-    lines: "#1f1f20",
-    accent: "#dcdce0",
-    radius: 3,
-    classic: false,
-    boxed: false,
-    font: "Segoe UI",
-  },
-  {
     id: "clumsy",
-    name: "Clumsy",
+    name: "Default",
     window: "#f0f0f0",
     list: "#ffffff",
     fields: "#ffffff",
@@ -53,6 +54,7 @@ export const PRESETS: Theme[] = [
     boxed: true,
     font: "Tahoma",
   },
+  DARK,
   {
     id: "ram",
     name: "RAM",
@@ -199,14 +201,14 @@ export function adjustsText(theme: Theme): boolean {
 }
 
 export const chosenOf = (looks: Looks) =>
-  [...PRESETS, ...looks.own].find((it) => it.id === looks.chosen) ?? PRESETS[0];
+  [...PRESETS, ...looks.own].find((it) => it.id === looks.chosen) ?? DARK;
 
 export function wear(theme: Theme) {
   const root = document.documentElement;
   root.removeAttribute("style");
   root.toggleAttribute("data-classic", theme.classic);
   root.toggleAttribute("data-boxed", theme.boxed);
-  if (theme.id === PRESETS[0].id) return;
+  if (theme.id === DARK.id) return;
   for (const [name, value] of Object.entries(shades(theme))) root.style.setProperty(name, value);
   root.style.colorScheme = isDark(theme.window) ? "dark" : "light";
 }

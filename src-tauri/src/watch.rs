@@ -12,6 +12,7 @@ use tokio::time::{sleep, timeout};
 use crate::actions;
 use crate::error::{Error, Result};
 use crate::instance::{self, Client};
+use crate::journal;
 use crate::locking;
 use crate::prefs::Prefs;
 use crate::queue::Queue;
@@ -89,6 +90,7 @@ struct Known {
     target: Option<Target>,
     tries: usize,
     not_before: Option<Instant>,
+    logged: (Option<u32>, Option<Dropped>),
 }
 
 impl Known {
@@ -114,6 +116,22 @@ impl Known {
         if session.is_playing() && session.joined_at.is_some_and(settled) {
             self.tries = 0;
         }
+    }
+
+    fn log_changes(&mut self, user_id: u64, now: Instant) {
+        let client = self.client.as_ref().map(|client| client.process_id);
+        let dropped = self.dropped(now).map(|(why, _)| why);
+        let who = journal::who(user_id);
+        if client != self.logged.0 {
+            journal::note(match client {
+                Some(process_id) => format!("{who} has Roblox open, process {process_id}"),
+                None => format!("{who} has closed Roblox"),
+            });
+        }
+        if let Some(why) = dropped.filter(|_| dropped != self.logged.1) {
+            journal::note(format!("{who} was disconnected: {why:?}"));
+        }
+        self.logged = (client, dropped);
     }
 
     fn whereabouts(&self, presence: &Presence, now: Instant) -> Whereabouts {
@@ -248,6 +266,15 @@ impl Watch {
             person.tries = 0;
             person.not_before = None;
         }
+    }
+
+    pub fn logged_in(&self, user_id: u64) {
+        let mut known = held(&self.known);
+        let person = known.entry(user_id).or_default();
+        person.signed_out = false;
+        person.presence = None;
+        person.tries = 0;
+        person.not_before = None;
     }
 
     pub fn launching(&self) {
@@ -388,6 +415,7 @@ fn tick<R: Runtime>(app: &AppHandle<R>) -> Vec<u64> {
         }
         let person = known.entry(account.user_id).or_default();
         person.follow(own.max_by_key(|it| it.started), &logs, account, now);
+        person.log_changes(account.user_id, now);
         if settings.rejoin && person.is_due(now) {
             due.push(account.user_id);
         }
@@ -421,6 +449,7 @@ async fn rejoin<R: Runtime>(app: &AppHandle<R>, user_id: u64) {
         _ => None,
     };
     if let Some(target) = target {
+        journal::note(format!("{} rejoins", journal::who(user_id)));
         queue.add(&[user_id], &target);
     }
 }
@@ -448,7 +477,12 @@ async fn ask<R: Runtime>(app: &AppHandle<R>, user_id: u64) -> Result<Presence> {
     let account = app.state::<Store>().get_in_memory(user_id)?;
     let mut cookie = account.cookie.clone();
     let found = app.state::<Roblox>().presence(&mut cookie, user_id).await;
-    let kept = actions::keep_cookie(app, &account, cookie);
+    let kept = actions::keep_cookie(app, &account, cookie.clone());
+    // a login that finished meanwhile knows better than this answer to the old cookie
+    let now = app.state::<Store>().get_in_memory(user_id);
+    if now.is_ok_and(|now| now.cookie != cookie) {
+        return found;
+    }
     let mut known = held(&watch.known);
     let person = known.entry(user_id).or_default();
     match &found {
@@ -458,6 +492,9 @@ async fn ask<R: Runtime>(app: &AppHandle<R>, user_id: u64) -> Result<Presence> {
         }
         Err(Error::SignedOut) => {
             person.presence = None;
+            if !person.signed_out {
+                journal::note(format!("{} is signed out", journal::who(user_id)));
+            }
             person.signed_out = true;
         }
         Err(_) => {}
@@ -788,5 +825,23 @@ mod tests {
         }));
         assert_eq!(scene.person.client.as_ref().unwrap().process_id, 99);
         assert_eq!(scene.person.left.as_ref().unwrap().0, JOB);
+    }
+
+    #[test]
+    fn logging_in_again_clears_signed_out_right_away() {
+        let watch = Watch::default();
+        let person = Known {
+            signed_out: true,
+            tries: 3,
+            not_before: Some(Instant::now() + ASK_AGAIN),
+            ..Known::default()
+        };
+        held(&watch.known).insert(7, person);
+        let note = || watch.live(true, &HashSet::from([7]))[&7].note;
+        assert_eq!(note(), Some("Signed out"));
+        watch.logged_in(7);
+        assert_eq!(note(), None);
+        let known = held(&watch.known);
+        assert!(known[&7].tries == 0 && known[&7].not_before.is_none());
     }
 }

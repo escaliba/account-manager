@@ -118,6 +118,7 @@ export default function App() {
   const [asksPin, setAsksPin] = useState(true);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [toLock, setToLock] = useState<{ group: string | null } | null>(null);
+  const [toReleases, setToReleases] = useState(0);
   const [groupMenu, setGroupMenu] = useState<{ at: Point; group: Group } | null>(null);
   const [avatars, setAvatars] = useState<Avatars>({});
   const [games, setGames] = useState<Games>({ favorites: [], recent: [] });
@@ -186,6 +187,7 @@ export default function App() {
       setAvatars(saved.avatars);
       setGames(saved.games);
       setLooks(saved.looks);
+      if (saved.updated) say(`Updated to ${saved.updated}`);
       if (saved.problem) complain(saved.problem);
       if (saved.lock.app_locked) return;
       updateAvatars();
@@ -194,7 +196,7 @@ export default function App() {
       setStage("open");
       complain(error);
     }
-  }, [show, complain, updateAvatars]);
+  }, [show, say, complain, updateAvatars]);
 
   const changeLooks = useCallback(
     (next: Looks, typing = false) => {
@@ -424,11 +426,20 @@ export default function App() {
   };
 
   const added = async (fresh: Account[]) => {
+    const ids = new Set(fresh.map((account) => account.user_id));
+    const again = accounts.filter((account) => ids.has(account.user_id)).length === ids.size;
+    setProgress((now) =>
+      Object.fromEntries(
+        Object.entries(now).filter(([id, it]) => it.state !== "failed" || !ids.has(Number(id))),
+      ),
+    );
     await refresh();
+    checkStatus();
     updateAvatars();
-    setSelected(new Set(fresh.map((account) => account.user_id)));
+    setSelected(ids);
     const one = fresh.length === 1 && !hidden;
-    say(one ? `Added ${fresh[0].username}` : `Added ${fresh.length}`);
+    const who = one ? fresh[0].username : `${fresh.length}`;
+    say(again && ids.size > 0 ? `Logged in ${who} again` : `Added ${who}`);
   };
 
   const browse = () => {
@@ -615,6 +626,7 @@ export default function App() {
   const closeGroupMenu = useCallback(() => setGroupMenu(null), []);
   const closeSettings = useCallback(() => {
     setToLock(null);
+    setToReleases(0);
     setView("accounts");
   }, []);
   const settingsSaved = () => {
@@ -672,6 +684,7 @@ export default function App() {
         onHide={() => setHide(hidden ? "" : "yes")}
         onSettings={() => {
           setToLock(null);
+          setToReleases(0);
           setAsking(null);
           setView((now) => (now === "settings" ? "accounts" : "settings"));
         }}
@@ -685,7 +698,9 @@ export default function App() {
         </main>
       ) : view === "settings" ? (
         <SettingsView
-          key={toLock ? "password" : "all"}
+          key={toLock ? "password" : `releases-${toReleases}`}
+          opens={toLock ? "security" : toReleases > 0 ? "releases" : null}
+          playing={clients.length > 0}
           problem={status?.api_problem ?? null}
           lock={guard}
           looks={looks}
@@ -699,6 +714,7 @@ export default function App() {
           onSaved={settingsSaved}
           onLockChanged={refresh}
           onPassword={passwordSaved}
+          onRestored={begin}
           onClose={closeSettings}
         />
       ) : (
@@ -964,6 +980,20 @@ export default function App() {
             <span className={status.api_problem ? undefined : "ready"}>
               {status.api_problem ?? `API ${status.api_port}`}
             </span>
+          )}
+          {status?.update && (
+            <button
+              type="button"
+              className="fresh"
+              title="See what's new"
+              onClick={() => {
+                setToLock(null);
+                setToReleases((now) => now + 1);
+                setView("settings");
+              }}
+            >
+              {status.update} is ready
+            </button>
           )}
           {view !== "accounts" && notice?.failed && <span className="failed">{notice.text}</span>}
           <span role="status" className="launches">
