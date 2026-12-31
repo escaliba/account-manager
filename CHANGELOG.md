@@ -1,3 +1,6 @@
+## 0.17.1 (2026-12-31)
+- With usernames hidden, locked accounts are numbered like the others
+
 ## 0.17.0 (2026-12-31)
 - Text size, in Settings under Themes
 - Your own title for the window, there too
