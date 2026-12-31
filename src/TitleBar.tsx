@@ -4,7 +4,7 @@ import { Icon } from "./Icon";
 interface Props {
   title: string;
   locked: boolean;
-  canLock: boolean;
+  groupsLocked: boolean;
   hidden: boolean;
   settingsOpen: boolean;
   onLock: () => void;
@@ -13,7 +13,7 @@ interface Props {
 }
 
 export function TitleBar(props: Props) {
-  const { title, locked, canLock, hidden, settingsOpen, onLock, onHide, onSettings } = props;
+  const { title, locked, groupsLocked, hidden, settingsOpen, onLock, onHide, onSettings } = props;
   const appWindow = getCurrentWindow();
   const key = (
     label: string,
@@ -36,7 +36,12 @@ export function TitleBar(props: Props) {
             onHide,
             hidden,
           )}
-          {canLock && key("Lock", "lock", onLock)}
+          {key(
+            groupsLocked ? "Unlock" : "Lock",
+            groupsLocked ? "lock" : "unlocked",
+            onLock,
+            groupsLocked,
+          )}
           {key("Settings", "gear", onSettings, settingsOpen)}
         </>
       )}

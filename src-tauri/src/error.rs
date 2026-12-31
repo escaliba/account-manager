@@ -34,6 +34,8 @@ pub enum Error {
     NoPresence,
     #[error("Locked, enter your password first")]
     Locked,
+    #[error("{0} is locked, unlock it first")]
+    GroupLocked(String),
     #[error("Wrong password")]
     WrongPassword,
     #[error("No password saved for this one")]

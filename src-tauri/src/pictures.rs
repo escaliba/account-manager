@@ -48,11 +48,13 @@ impl Pictures {
     }
 
     pub fn saved(&self, kind: Kind) -> HashMap<u64, String> {
-        let saved = self.0.get().unwrap_or_default();
-        saved
-            .into_iter()
-            .filter_map(|(key, picture)| Some((kind.id(&key)?, picture.data)))
-            .collect()
+        let pictures = self.0.look(|saved| {
+            let pictures = saved.iter();
+            pictures
+                .filter_map(|(key, picture)| Some((kind.id(key)?, picture.data.clone())))
+                .collect()
+        });
+        pictures.unwrap_or_default()
     }
 
     pub async fn refresh(
@@ -81,13 +83,13 @@ impl Pictures {
             })
             .collect();
         if !fresh.is_empty() {
-            self.0.change(|saved| saved.extend(fresh))?;
+            self.0.edit(|saved| saved.extend(fresh))?;
         }
         Ok(self.saved(kind))
     }
 
     pub fn forget(&self, kind: Kind, ids: &[u64]) -> Result<()> {
-        self.0.change(|saved| {
+        self.0.edit(|saved| {
             for id in ids {
                 saved.remove(&kind.key(*id));
             }

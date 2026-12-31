@@ -393,6 +393,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn knows_nothing_about_a_locked_group() {
+        let folder = tempfile::tempdir().unwrap();
+        let app = app(&folder, |settings| settings.api_edit = true);
+        let store = app.state::<Store>();
+        store.set_password("", Some("long enough"), false).unwrap();
+        store.lock_group("alts", true).unwrap();
+        let key = ("password", PASSWORD);
+        let second = ("account", "Second");
+        for running in [true, false] {
+            store.lock().unwrap();
+            if !running {
+                store.let_go().unwrap();
+            }
+            assert_eq!(ask(&app, "GetAccounts", &[key], "").await.1, "First");
+            for method in ["LaunchAccount", "GetDescription", "SetAlias"] {
+                assert_eq!(
+                    ask(&app, method, &[key, second, ("placeid", "1")], "x").await,
+                    (400, "Invalid Account".into())
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn needs_the_password_and_each_permission() {
         let folder = tempfile::tempdir().unwrap();
         let app = app(&folder, |settings| {

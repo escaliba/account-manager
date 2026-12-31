@@ -294,6 +294,10 @@ option:is(:checked, :hover, :focus-visible) {
   color: #fff;
 }
 
+.bar button[aria-pressed="true"][aria-label="Unlock"] {
+  color: var(--green);
+}
+
 .bar button:active:not(:disabled) {
   border-color: transparent;
   background: rgb(255 255 255 / 9%);
@@ -432,8 +436,26 @@ h3 {
   transition: transform var(--ease);
 }
 
-.heading[aria-expanded="false"] svg {
+.heading[aria-expanded="false"]:not(.shut) > svg {
   transform: rotate(-90deg);
+}
+
+.heading span svg {
+  margin-left: 7px;
+  vertical-align: -2px;
+  opacity: 0.7;
+}
+
+.unlock {
+  display: grid;
+  grid-template-columns: minmax(0, 210px) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+}
+
+.unlock p {
+  font-size: 13px;
 }
 
 h3 {
@@ -709,6 +731,11 @@ h3 {
   overflow-y: auto;
 }
 
+.settings > div {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+
 .settings section + section {
   margin-top: 12px;
 }
@@ -775,8 +802,13 @@ h3 {
   font-size: 13px;
 }
 
-.password p {
+.password p,
+.hint {
   color: var(--dim);
+}
+
+.settings .unlock {
+  padding: 0 0 6px;
 }
 
 .back {

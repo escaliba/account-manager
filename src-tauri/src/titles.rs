@@ -7,6 +7,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING};
 
+use crate::instance::Client;
+
 const PLAIN: &str = "Roblox";
 const LONGEST_WAIT_MS: u32 = 250;
 
@@ -14,6 +16,12 @@ const LONGEST_WAIT_MS: u32 = 250;
 pub struct Titles(HashMap<u32, String>);
 
 impl Titles {
+    pub fn given_to(&self, clients: &[Client]) -> HashMap<u32, String> {
+        let open = |process_id: &u32| clients.iter().any(|it| it.process_id == *process_id);
+        let given = self.0.iter().filter(|(process_id, _)| open(process_id));
+        given.map(|(id, title)| (*id, title.clone())).collect()
+    }
+
     pub fn apply(&mut self, wanted: &HashMap<u32, String>) {
         if wanted.is_empty() && self.0.is_empty() {
             return;

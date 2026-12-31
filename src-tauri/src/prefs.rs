@@ -19,6 +19,8 @@ pub struct Settings {
     pub rejoin: bool,
     pub name_windows: bool,
     pub save_passwords: bool,
+    pub auto_lock: bool,
+    pub auto_lock_after: u16,
     pub async_launch: bool,
     pub delay: u16,
     pub limit_fps: bool,
@@ -39,6 +41,8 @@ impl Default for Settings {
             rejoin: false,
             name_windows: true,
             save_passwords: true,
+            auto_lock: true,
+            auto_lock_after: 5,
             async_launch: true,
             delay: 8,
             limit_fps: false,
@@ -57,6 +61,9 @@ impl Settings {
     fn checked(mut self) -> Result<Self> {
         if !(1..=120).contains(&self.delay) {
             return Err(Error::BadSetting("Delay goes from 1 to 120"));
+        }
+        if !(1..=999).contains(&self.auto_lock_after) {
+            return Err(Error::BadSetting("Minutes go from 1 to 999"));
         }
         if !(1..=999).contains(&self.fps) {
             return Err(Error::BadSetting("FPS goes from 1 to 999"));
@@ -162,18 +169,19 @@ impl Prefs {
     }
 
     pub fn settings(&self) -> Settings {
-        self.0.get().unwrap_or_default().settings
+        let settings = self.0.look(|saved| saved.settings.clone());
+        settings.unwrap_or_default()
     }
 
     pub fn save_settings(&self, settings: Settings) -> Result<Settings> {
         let settings = settings.checked()?;
-        self.0.change(|saved| saved.settings = settings.clone())?;
+        self.0.edit(|saved| saved.settings = settings.clone())?;
         Ok(settings)
     }
 
     pub fn add_favorite(&self, text: &str) -> Result<()> {
         let game = Game::describe(text)?;
-        self.0.change(|saved| {
+        self.0.edit(|saved| {
             let known = saved.find(&game.text).cloned();
             if saved.favorites.iter().all(|it| it.text != game.text) {
                 saved.favorites.push(known.unwrap_or(game));
@@ -183,7 +191,7 @@ impl Prefs {
 
     pub fn rename_favorite(&self, text: &str, label: &str) -> Result<()> {
         let label = label.trim();
-        self.0.change(|saved| {
+        self.0.edit(|saved| {
             if let Some(game) = saved.favorites.iter_mut().find(|it| it.text == text) {
                 game.label = (!label.is_empty()).then(|| label.to_owned());
             }
@@ -192,12 +200,12 @@ impl Prefs {
 
     pub fn remove_favorite(&self, text: &str) -> Result<()> {
         self.0
-            .change(|saved| saved.favorites.retain(|game| game.text != text))
+            .edit(|saved| saved.favorites.retain(|game| game.text != text))
     }
 
     pub fn remember(&self, text: &str) -> Result<()> {
         let game = Game::describe(text)?;
-        self.0.change(|saved| {
+        self.0.edit(|saved| {
             let known = saved.find(&game.text).cloned();
             saved.recent.retain(|it| it.text != game.text);
             let game = Game {
@@ -210,7 +218,7 @@ impl Prefs {
     }
 
     pub fn fill(&self, found: &[Game]) -> Result<()> {
-        self.0.change(|saved| {
+        self.0.edit(|saved| {
             for game in saved.favorites.iter_mut().chain(&mut saved.recent) {
                 if let Some(found) = found.iter().find(|it| it.text == game.text) {
                     game.place_id = found.place_id;
@@ -298,6 +306,10 @@ mod tests {
             },
             Settings {
                 fps: 0,
+                ..saved.clone()
+            },
+            Settings {
+                auto_lock_after: 0,
                 ..saved.clone()
             },
             Settings {

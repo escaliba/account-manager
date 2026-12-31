@@ -1,6 +1,6 @@
 [package]
 name = "account-manager"
-version = "0.4.1"
+version = "0.5.0"
 description = "Personal Roblox account manager"
 edition = "2024"
 

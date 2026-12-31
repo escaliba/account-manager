@@ -1,7 +1,13 @@
 import { type FormEvent, useState } from "react";
 import { unlock } from "./api";
 
-export function LockScreen({ onUnlocked }: { onUnlocked: () => Promise<void> }) {
+interface Props {
+  className: string;
+  onUnlocked: () => Promise<void> | void;
+  onCancel?: () => void;
+}
+
+export function Unlock({ className, onUnlocked, onCancel }: Props) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -22,7 +28,14 @@ export function LockScreen({ onUnlocked }: { onUnlocked: () => Promise<void> }) 
   };
 
   return (
-    <form className="locked" onSubmit={(event) => void submit(event)}>
+    <form
+      className={className}
+      onSubmit={(event) => void submit(event)}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === "Escape") onCancel?.();
+      }}
+    >
       <input
         type="password"
         autoFocus

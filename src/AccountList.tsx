@@ -3,6 +3,7 @@ import type { Account, Avatars, Live, Progress } from "./api";
 import type { Group } from "./arrange";
 import { Icon } from "./Icon";
 import type { Point } from "./Menu";
+import { Unlock } from "./Unlock";
 import { useStored } from "./useStored";
 
 const STATES: Record<Progress["state"], string> = {
@@ -41,6 +42,10 @@ interface Props {
   hidden: boolean;
   nameOf: (account: Account) => string;
   empty: string | null;
+  asking: string | null;
+  onAsk: (group: string | null) => void;
+  onUnlocked: () => Promise<void>;
+  onGroupMenu: (at: Point, group: Group) => void;
   onSelect: (selected: ReadonlySet<number>) => void;
   onLaunch: (userIds: number[]) => void;
   onMove: (userIds: number[], group: string, before: number | null) => void;
@@ -54,7 +59,7 @@ interface Drop {
 
 export function AccountList(props: Props) {
   const { live, groups, avatars, progress, selected, searching, hidden, nameOf, empty } = props;
-  const { onSelect, onLaunch, onMove, onMenu } = props;
+  const { asking, onAsk, onUnlocked, onGroupMenu, onSelect, onLaunch, onMove, onMenu } = props;
   const [folded, setFolded] = useStored("folded-groups", "[]");
   const [drop, setDrop] = useState<Drop | null>(null);
   const dragged = useRef<number[]>([]);
@@ -192,22 +197,50 @@ export function AccountList(props: Props) {
     <ul role="listbox" aria-label="Accounts" aria-multiselectable tabIndex={0} onKeyDown={press}>
       {groups.map((group) => (
         <li key={group.name} role="presentation" className="group">
-          {(groups.length > 1 || closed.has(group.name)) && (
+          {group.lock === "shut" ? (
             <button
               type="button"
-              className={
-                drop?.group === group.name && drop.before === null ? "heading drop" : "heading"
+              className="heading shut"
+              aria-expanded={asking === group.name}
+              title="Locked"
+              onClick={() => onAsk(asking === group.name ? null : group.name)}
+              onContextMenu={(event) =>
+                onGroupMenu({ x: event.clientX, y: event.clientY }, group)
               }
-              aria-expanded={!closed.has(group.name)}
-              onClick={() => fold(group.name)}
-              {...target(group.name, null)}
             >
-              <Icon name="chevron" />
+              <Icon name="lock" />
               <span>{group.name}</span>
-              <b>{group.accounts.length}</b>
+              <b>{group.count}</b>
             </button>
+          ) : (
+            (groups.length > 1 || closed.has(group.name) || group.lock === "open") && (
+              <button
+                type="button"
+                className={
+                  drop?.group === group.name && drop.before === null ? "heading drop" : "heading"
+                }
+                aria-expanded={!closed.has(group.name)}
+                onClick={() => fold(group.name)}
+                onContextMenu={(event) =>
+                  onGroupMenu({ x: event.clientX, y: event.clientY }, group)
+                }
+                {...target(group.name, null)}
+              >
+                <Icon name="chevron" />
+                <span>
+                  {group.name}
+                  {group.lock === "open" && <Icon name="unlocked" />}
+                </span>
+                <b>{group.count}</b>
+              </button>
+            )
           )}
-          {!closed.has(group.name) && <ul role="group">{group.accounts.map(row)}</ul>}
+          {asking === group.name && (
+            <Unlock className="unlock" onUnlocked={onUnlocked} onCancel={() => onAsk(null)} />
+          )}
+          {group.lock !== "shut" && !closed.has(group.name) && (
+            <ul role="group">{group.accounts.map(row)}</ul>
+          )}
         </li>
       ))}
       {empty && <li className="empty">{empty}</li>}

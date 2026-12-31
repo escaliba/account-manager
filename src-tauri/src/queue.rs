@@ -130,14 +130,6 @@ impl Queue {
         }
     }
 
-    pub fn is_busy(&self) -> bool {
-        !self
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_empty()
-    }
-
     pub fn has(&self, user_id: u64) -> bool {
         self.pending
             .lock()
@@ -242,7 +234,7 @@ mod tests {
     async fn stop_clears_the_queue_and_new_launches_still_work() {
         let (queue, log) = start(8, |_, _| Ok(None));
         queue.add(&[1, 2, 3], &Target::User(9));
-        assert!(queue.is_busy() && queue.has(3) && !queue.has(9));
+        assert!(queue.has(3) && !queue.has(9));
         sleep(Duration::from_secs(2)).await;
         queue.stop();
         sleep(Duration::from_secs(1)).await;
@@ -250,7 +242,7 @@ mod tests {
             ended(&log),
             [(1, Done, 0), (2, Stopped, 2), (3, Stopped, 2)]
         );
-        assert!(!queue.is_busy());
+        assert!(!queue.has(3));
         queue.add(&[2], &Target::User(9));
         sleep(Duration::from_secs(20)).await;
         assert_eq!(ended(&log).last(), Some(&(2, Done, 8)));

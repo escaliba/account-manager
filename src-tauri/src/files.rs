@@ -7,8 +7,9 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::core::HSTRING;
+use zeroize::Zeroizing;
 
-use crate::seal::{self, Content};
+use crate::dpapi;
 
 type Outcome<T> = std::result::Result<T, String>;
 
@@ -28,10 +29,13 @@ impl Files {
         Self { path, days }
     }
 
-    pub fn read<R>(&self, parse: impl Fn(Content) -> Outcome<R>) -> Found<R> {
+    pub fn read<R>(&self, parse: impl Fn(&[u8]) -> Outcome<R>) -> Found<R> {
         let load = |path: &Path| -> Outcome<Option<R>> {
             match fs::read(path) {
-                Ok(sealed) => parse(seal::open(&sealed)?).map(Some),
+                Ok(sealed) => {
+                    let plain = dpapi::unprotect(&sealed).map_err(|error| error.message())?;
+                    parse(&Zeroizing::new(plain)).map(Some)
+                }
                 Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
                 Err(error) => Err(error.to_string()),
             }
@@ -59,8 +63,9 @@ impl Files {
         }
     }
 
-    pub fn write(&self, sealed: &[u8]) -> Outcome<()> {
-        self.replace(sealed).map_err(|error| error.to_string())
+    pub fn write(&self, plain: &[u8]) -> Outcome<()> {
+        let sealed = dpapi::protect(plain).map_err(|error| error.message())?;
+        self.replace(&sealed).map_err(|error| error.to_string())
     }
 
     fn replace(&self, sealed: &[u8]) -> std::io::Result<()> {
@@ -165,23 +170,16 @@ impl Files {
 mod tests {
     use super::*;
 
-    fn text(content: Content) -> Outcome<String> {
-        match content {
-            Content::Plain(plain) => {
-                let text = String::from_utf8(plain.to_vec()).map_err(|it| it.to_string())?;
-                match text.starts_with("ok") {
-                    true => Ok(text),
-                    false => Err("nonsense".into()),
-                }
-            }
-            Content::Locked(_) => Err("locked".into()),
+    fn text(plain: &[u8]) -> Outcome<String> {
+        let text = String::from_utf8(plain.to_vec()).map_err(|it| it.to_string())?;
+        match text.starts_with("ok") {
+            true => Ok(text),
+            false => Err("nonsense".into()),
         }
     }
 
     fn save(files: &Files, value: &str) {
-        files
-            .write(&seal::seal(value.as_bytes(), None).unwrap())
-            .unwrap();
+        files.write(value.as_bytes()).unwrap();
     }
 
     fn read(files: &Files) -> (String, bool) {
@@ -207,7 +205,7 @@ mod tests {
             assert_eq!(read(&files), ("ok 1".into(), true));
             assert_eq!(read(&files), ("ok 1".into(), false));
         }
-        fs::write(&path, seal::seal(b"valid but wrong", None).unwrap()).unwrap();
+        fs::write(&path, dpapi::protect(b"valid but wrong").unwrap()).unwrap();
         assert_eq!(read(&files), ("ok 1".into(), true));
         fs::remove_file(&path).unwrap();
         assert_eq!(read(&files), ("ok 1".into(), true));
@@ -233,7 +231,7 @@ mod tests {
         fs::create_dir_all(files.folder()).unwrap();
         for day in 10..20 {
             let name = format!("accounts-2020-01-{day}.dat");
-            let old = seal::seal(format!("ok {day}").as_bytes(), None).unwrap();
+            let old = dpapi::protect(format!("ok {day}").as_bytes()).unwrap();
             fs::write(files.folder().join(name), old).unwrap();
         }
         save(&files, "ok a");

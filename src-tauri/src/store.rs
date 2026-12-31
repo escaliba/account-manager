@@ -1,12 +1,16 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::inside::{Group, Inside, Lock};
 use crate::roblox::User;
+use crate::seal::{self, Key};
 use crate::vault::Vault;
 
 const DAYS_KEPT: usize = 7;
+const SHORTEST_PASSWORD: usize = 8;
 
 pub const DEFAULT_GROUP: &str = "Default";
 
@@ -38,19 +42,92 @@ impl Account {
     }
 }
 
-pub struct Store(Vault<Vec<Account>>);
+#[derive(Default, Serialize)]
+pub struct LockView {
+    pub has_password: bool,
+    pub locked: bool,
+    pub whole_app: bool,
+    pub groups: Vec<Group>,
+}
+
+pub struct Store(Vault<Inside>);
 
 impl Store {
     pub fn open(path: PathBuf) -> Self {
         Self(Vault::open(path, DAYS_KEPT))
     }
 
-    pub fn vault(&self) -> &Vault<Vec<Account>> {
-        &self.0
+    pub fn restored(&self) -> bool {
+        self.0.restored()
+    }
+
+    pub fn lock_view(&self) -> LockView {
+        let view = self.0.look(|inside| LockView {
+            has_password: !matches!(inside.lock, Lock::None),
+            locked: inside.is_locked(),
+            whole_app: inside.whole_app,
+            groups: match inside.whole_app && inside.is_locked() {
+                true => Vec::new(),
+                false => inside.groups(),
+            },
+        });
+        view.unwrap_or_default()
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.0.look(Inside::is_locked).unwrap_or(false)
+    }
+
+    pub fn can_lock(&self) -> bool {
+        let can_lock = self.0.look(|inside| {
+            let has_secrets = inside.whole_app || !inside.locked_groups.is_empty();
+            has_secrets && matches!(inside.lock, Lock::Open(_))
+        });
+        can_lock.unwrap_or(false)
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.0
+            .look(|inside| matches!(inside.lock, Lock::Held(_)))
+            .unwrap_or(false)
     }
 
     pub fn all(&self) -> Result<Vec<Account>> {
-        self.0.get()
+        self.0.look(|inside| {
+            if !inside.is_locked() {
+                return Ok(inside.accounts.clone());
+            }
+            if inside.whole_app {
+                return Err(Error::Locked);
+            }
+            let readable = inside.accounts.iter().filter(|it| !inside.is_secret(it));
+            Ok(readable.cloned().collect())
+        })?
+    }
+
+    pub fn readable_ids(&self) -> HashSet<u64> {
+        let ids = self.all().unwrap_or_default();
+        ids.iter().map(|it| it.user_id).collect()
+    }
+
+    pub fn check(&self, user_ids: &[u64]) -> Result<()> {
+        let known: HashSet<u64> = self.all()?.iter().map(|it| it.user_id).collect();
+        match user_ids.iter().all(|user_id| known.contains(user_id)) {
+            true => Ok(()),
+            false => Err(Error::UnknownAccount),
+        }
+    }
+
+    pub fn can_add(&self) -> Result<()> {
+        self.all()?;
+        let shut = self.0.look(|inside| {
+            let default = Account::default();
+            inside.is_locked() && inside.is_secret(&default)
+        })?;
+        match shut {
+            true => Err(Error::GroupLocked(DEFAULT_GROUP.into())),
+            false => Ok(()),
+        }
     }
 
     pub fn get(&self, user_id: u64) -> Result<Account> {
@@ -58,15 +135,41 @@ impl Store {
     }
 
     pub fn find(&self, wanted: impl Fn(&Account) -> bool) -> Result<Account> {
+        let found = self.all()?.into_iter().find(wanted);
+        found.ok_or(Error::UnknownAccount)
+    }
+
+    pub fn in_memory(&self) -> Vec<Account> {
         self.0
-            .get()?
-            .into_iter()
-            .find(wanted)
-            .ok_or(Error::UnknownAccount)
+            .look(|inside| inside.accounts.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn secret_ids(&self) -> Vec<u64> {
+        let ids = self.0.look(|inside| {
+            let secret = inside.accounts.iter().filter(|it| inside.is_secret(it));
+            secret.map(|it| it.user_id).collect()
+        });
+        ids.unwrap_or_default()
+    }
+
+    pub fn get_in_memory(&self, user_id: u64) -> Result<Account> {
+        let found = self.0.look(|inside| {
+            let account = inside.accounts.iter().find(|it| it.user_id == user_id);
+            account.cloned().ok_or(match inside.is_locked() {
+                true => Error::Locked,
+                false => Error::UnknownAccount,
+            })
+        });
+        found?
+    }
+
+    pub fn edit_in_memory(&self, user_id: u64, edit: impl FnOnce(&mut Account)) -> Result<()> {
+        self.update(|inside| find(&mut inside.accounts, user_id).map(edit))
     }
 
     pub fn log_in(&self, user: User, cookie: String, password: Option<String>) -> Result<Account> {
-        self.0.change(|accounts| {
+        self.change(|accounts| {
             let place = accounts
                 .iter()
                 .position(|saved| saved.user_id == user.id)
@@ -85,18 +188,12 @@ impl Store {
             if let Some(password) = password {
                 saved.password = password;
             }
-            saved.clone()
+            Ok(saved.clone())
         })
     }
 
     pub fn edit(&self, user_id: u64, edit: impl FnOnce(&mut Account)) -> Result<()> {
-        self.0.change(|accounts| {
-            accounts
-                .iter_mut()
-                .find(|saved| saved.user_id == user_id)
-                .map(edit)
-                .ok_or(Error::UnknownAccount)
-        })?
+        self.change(|accounts| find(accounts, user_id).map(edit))
     }
 
     pub fn move_to(&self, user_ids: &[u64], group: &str, before: Option<u64>) -> Result<()> {
@@ -104,14 +201,14 @@ impl Store {
             DEFAULT_GROUP => "",
             group => group,
         };
-        self.0.change(|accounts| {
+        self.change(|accounts| {
             for account in accounts.iter_mut() {
                 if user_ids.contains(&account.user_id) {
                     account.group = group.to_owned();
                 }
             }
             let Some(before) = before.filter(|id| !user_ids.contains(id)) else {
-                return;
+                return Ok(());
             };
             let (moved, mut rest): (Vec<_>, Vec<_>) = std::mem::take(accounts)
                 .into_iter()
@@ -122,13 +219,166 @@ impl Store {
                 .unwrap_or(rest.len());
             rest.splice(place..place, moved);
             *accounts = rest;
+            Ok(())
         })
     }
 
     pub fn remove(&self, user_ids: &[u64]) -> Result<()> {
-        self.0
-            .change(|accounts| accounts.retain(|account| !user_ids.contains(&account.user_id)))
+        self.change(|accounts| {
+            accounts.retain(|account| !user_ids.contains(&account.user_id));
+            Ok(())
+        })
     }
+
+    pub fn unlock(&self, password: &str) -> Result<()> {
+        // making the key takes a moment, so nothing else waits for it
+        let key = match self.0.look(|inside| inside.lock.clone())? {
+            Lock::None | Lock::Open(_) => return Ok(()),
+            Lock::Held(key) => Some(key).filter(|key| key.belongs_to(password)),
+            Lock::Shut { envelope, .. } => {
+                Key::of(&envelope, password).filter(|key| seal::unlock(&envelope, key).is_some())
+            }
+        };
+        let key = key.ok_or(Error::WrongPassword)?;
+        let has_doubles = self.0.change_unsaved(|inside| {
+            if inside.is_locked() {
+                inside.open(key).map_err(Error::StoreUnreadable)?;
+            }
+            Ok(inside.has_doubles())
+        })?;
+        if has_doubles {
+            self.update(|inside| {
+                inside.merge_doubles();
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn lock(&self) -> Result<()> {
+        self.0.change_unsaved(|inside| {
+            inside.lock = match std::mem::take(&mut inside.lock) {
+                Lock::Open(key) => Lock::Held(key),
+                lock => lock,
+            };
+            Ok(())
+        })
+    }
+
+    pub fn let_go(&self) -> Result<()> {
+        self.0.change_unsaved(|inside| match inside.lock {
+            Lock::Held(_) => inside.shut().map_err(Error::StoreWrite),
+            _ => Ok(()),
+        })
+    }
+
+    pub fn set_password(&self, current: &str, new: Option<&str>, whole_app: bool) -> Result<()> {
+        if new.is_some_and(|new| new.chars().count() < SHORTEST_PASSWORD) {
+            return Err(Error::BadSetting("Password needs 8 or more letters"));
+        }
+        if self.is_locked() {
+            self.unlock(current)?;
+        }
+        let first = match self.0.look(|inside| inside.lock.clone())? {
+            Lock::None => true,
+            Lock::Open(key) if key.belongs_to(current) => false,
+            Lock::Open(_) => return Err(Error::WrongPassword),
+            Lock::Held(_) | Lock::Shut { .. } => return Err(Error::Locked),
+        };
+        let key = new.map(Key::new).transpose().map_err(Error::StoreWrite)?;
+        self.update(|inside| {
+            if inside.is_locked() {
+                return Err(Error::Locked);
+            }
+            match key {
+                Some(key) => {
+                    inside.lock = Lock::Open(key);
+                    inside.whole_app = if first { whole_app } else { inside.whole_app };
+                }
+                None => {
+                    inside.lock = Lock::None;
+                    inside.whole_app = false;
+                    inside.locked_groups.clear();
+                }
+            }
+            Ok(())
+        })?;
+        // older copies would still open with the old password, or without one
+        self.0.forget_copies();
+        Ok(())
+    }
+
+    pub fn lock_group(&self, group: &str, wanted: bool) -> Result<()> {
+        self.update(|inside| {
+            inside.needs_open()?;
+            inside.locked_groups.retain(|name| name != group);
+            if wanted {
+                inside.locked_groups.push(group.to_owned());
+            }
+            Ok(())
+        })
+    }
+
+    pub fn lock_whole_app(&self, wanted: bool) -> Result<()> {
+        self.update(|inside| {
+            inside.needs_open()?;
+            inside.whole_app = wanted;
+            Ok(())
+        })
+    }
+
+    fn change<R>(&self, edit: impl FnOnce(&mut Vec<Account>) -> Result<R>) -> Result<R> {
+        self.update(|inside| {
+            if !inside.is_locked() {
+                return edit(&mut inside.accounts);
+            }
+            if inside.whole_app {
+                return Err(Error::Locked);
+            }
+            let secret = inside.take_secret();
+            let outcome = edit(&mut inside.accounts)?;
+            if let Some(moved) = inside.accounts.iter().find(|it| inside.is_secret(it)) {
+                return Err(Error::GroupLocked(moved.group().to_owned()));
+            }
+            inside.accounts.extend(secret);
+            Ok(outcome)
+        })
+    }
+
+    fn update<R>(&self, edit: impl FnOnce(&mut Inside) -> Result<R>) -> Result<R> {
+        let mut newly_secret = false;
+        let outcome = self.0.change(|inside| {
+            let (readable, whole_app) = (inside.readable_ids(), inside.whole_app);
+            let outcome = edit(inside)?;
+            inside.tidy();
+            let mut secret = inside.accounts.iter().filter(|it| inside.is_secret(it));
+            newly_secret =
+                secret.any(|it| readable.contains(&it.user_id)) || inside.whole_app && !whole_app;
+            Ok(outcome)
+        })?;
+        if newly_secret {
+            // older copies still show these accounts or group names without the password
+            self.0.forget_copies();
+        }
+        Ok(outcome)
+    }
+}
+
+impl Inside {
+    fn needs_open(&self) -> Result<()> {
+        match self.lock {
+            Lock::Open(_) => Ok(()),
+            Lock::None => Err(Error::BadSetting("Set a password first")),
+            Lock::Held(_) | Lock::Shut { .. } => Err(Error::Locked),
+        }
+    }
+}
+
+fn find(accounts: &mut [Account], user_id: u64) -> Result<&mut Account> {
+    accounts
+        .iter_mut()
+        .find(|saved| saved.user_id == user_id)
+        .ok_or(Error::UnknownAccount)
 }
 
 #[cfg(test)]
@@ -217,5 +467,264 @@ mod tests {
         store.move_to(&[4], DEFAULT_GROUP, Some(4)).unwrap();
         assert_eq!(order(&store), [2, 4, 1, 3]);
         assert_eq!(store.get(4).unwrap().group, "");
+    }
+
+    const PASSWORD: &str = "long enough";
+
+    fn grouped(folder: &tempfile::TempDir) -> Store {
+        let store = store(folder, &[1, 2, 3]);
+        store.move_to(&[2, 3], "Mains", None).unwrap();
+        store.set_password("", Some(PASSWORD), false).unwrap();
+        store.lock_group("Mains", true).unwrap();
+        store
+    }
+
+    fn reopen(folder: &tempfile::TempDir) -> Store {
+        Store::open(folder.path().join("nested").join("accounts.dat"))
+    }
+
+    fn every_file(folder: &tempfile::TempDir) -> Vec<String> {
+        let nested = folder.path().join("nested");
+        [nested.clone(), nested.join("backups")]
+            .iter()
+            .flat_map(|folder| fs::read_dir(folder).into_iter().flatten())
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_file())
+            .map(|path| crate::dpapi::unprotect(&fs::read(path).unwrap()).unwrap())
+            .map(|plain| String::from_utf8_lossy(&plain).into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_locked_group_is_unreadable_and_the_rest_works_without_a_password() {
+        let folder = tempfile::tempdir().unwrap();
+        grouped(&folder);
+        let store = reopen(&folder);
+        assert_eq!(order(&store), [1]);
+        assert!(matches!(store.get(2), Err(Error::UnknownAccount)));
+        assert_eq!(store.in_memory().len(), 1);
+        let view = store.lock_view();
+        let mains = Group {
+            name: "Mains".into(),
+            count: 2,
+        };
+        assert!(view.has_password && view.locked && !view.whole_app);
+        assert_eq!(view.groups, [mains]);
+
+        store
+            .edit(1, |account| account.description = "still works".into())
+            .unwrap();
+        assert!(matches!(
+            store.move_to(&[1], "Mains", None),
+            Err(Error::GroupLocked(name)) if name == "Mains"
+        ));
+        assert!(matches!(
+            store.unlock("wrong one"),
+            Err(Error::WrongPassword)
+        ));
+        store.unlock(PASSWORD).unwrap();
+        assert_eq!(order(&store), [1, 2, 3]);
+        assert_eq!(store.get(3).unwrap().cookie, "cookie-3");
+        assert_eq!(store.get(1).unwrap().description, "still works");
+    }
+
+    #[test]
+    fn no_file_keeps_a_locked_account_readable() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = grouped(&folder);
+        let clean = |name: &str| every_file(&folder).iter().all(|text| !text.contains(name));
+        assert!(clean("cookie-2") && clean("cookie-3") && clean("user2"));
+        assert!(!clean("cookie-1"));
+        store.move_to(&[1], "Mains", None).unwrap();
+        assert!(clean("cookie-1"));
+        store.lock_whole_app(true).unwrap();
+        assert!(clean("Mains"));
+        assert!(every_file(&folder).len() >= 2);
+    }
+
+    #[test]
+    fn locking_forgets_the_accounts_unless_they_are_still_running() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = grouped(&folder);
+        assert_eq!(store.secret_ids(), [2, 3]);
+        store.lock().unwrap();
+        assert!(store.is_locked() && store.is_held());
+        assert_eq!(order(&store), [1]);
+        assert!(store.edit(2, |_| ()).is_err());
+        assert!(store.remove(&[2]).is_ok());
+        store
+            .edit_in_memory(2, |account| account.cookie = "renewed".into())
+            .unwrap();
+        store.let_go().unwrap();
+        assert!(store.is_locked() && !store.is_held());
+        assert!(matches!(store.get_in_memory(2), Err(Error::Locked)));
+
+        let again = reopen(&folder);
+        for store in [store, again] {
+            store.unlock(PASSWORD).unwrap();
+            assert_eq!(store.get(2).unwrap().cookie, "renewed");
+        }
+    }
+
+    #[test]
+    fn unlocking_while_accounts_still_run_needs_the_password_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = grouped(&folder);
+        store.lock().unwrap();
+        assert!(matches!(
+            store.unlock("wrong one"),
+            Err(Error::WrongPassword)
+        ));
+        assert!(store.is_locked());
+        store.unlock(PASSWORD).unwrap();
+        assert_eq!(order(&store), [1, 2, 3]);
+    }
+
+    #[test]
+    fn an_account_added_again_while_locked_goes_back_to_its_group() {
+        for running in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let store = grouped(&folder);
+            store.edit(2, |it| it.description = "main".into()).unwrap();
+            store.lock().unwrap();
+            if !running {
+                store.let_go().unwrap();
+            }
+            store
+                .log_in(user(2, "user2"), "fresh".into(), None)
+                .unwrap();
+            assert_eq!(order(&store), [1, 2]);
+            store.unlock(PASSWORD).unwrap();
+            assert_eq!(order(&store), [1, 2, 3]);
+            let account = store.get(2).unwrap();
+            assert_eq!(account.cookie, "fresh");
+            assert_eq!(account.group(), "Mains");
+            assert_eq!(account.description, "main");
+            assert!(every_file(&folder).iter().all(|it| !it.contains("fresh")));
+        }
+    }
+
+    #[test]
+    fn the_whole_app_can_be_locked_instead() {
+        let folder = tempfile::tempdir().unwrap();
+        let first = store(&folder, &[1, 2]);
+        first.set_password("", Some(PASSWORD), true).unwrap();
+        let store = reopen(&folder);
+        assert!(matches!(store.all(), Err(Error::Locked)));
+        assert!(matches!(store.edit(1, |_| ()), Err(Error::Locked)));
+        assert!(matches!(store.lock_whole_app(false), Err(Error::Locked)));
+        store.unlock(PASSWORD).unwrap();
+        assert_eq!(order(&store), [1, 2]);
+        store.lock_whole_app(false).unwrap();
+        assert_eq!(order(&reopen(&folder)), [1, 2]);
+    }
+
+    #[test]
+    fn changing_or_removing_the_password_needs_the_old_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = grouped(&folder);
+        assert!(store.set_password(PASSWORD, Some("short"), true).is_err());
+        assert!(matches!(
+            store.set_password("nope", None, false),
+            Err(Error::WrongPassword)
+        ));
+        store
+            .set_password(PASSWORD, Some("second password"), true)
+            .unwrap();
+        assert!(!store.lock_view().whole_app);
+        assert!(reopen(&folder).unlock(PASSWORD).is_err());
+        store.lock().unwrap();
+        store.let_go().unwrap();
+        assert!(matches!(
+            store.set_password(PASSWORD, None, false),
+            Err(Error::WrongPassword)
+        ));
+        assert!(store.is_locked());
+        store.set_password("second password", None, false).unwrap();
+        let again = reopen(&folder);
+        assert!(!again.lock_view().has_password);
+        assert_eq!(order(&again), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_lock_without_accounts_goes_away_with_the_group() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = grouped(&folder);
+        store.move_to(&[2, 3], "Other", None).unwrap();
+        assert!(store.lock_view().groups.is_empty());
+        store.lock().unwrap();
+        store.let_go().unwrap();
+        assert_eq!(order(&store), [1, 2, 3]);
+        assert!(matches!(
+            store.lock_group("Other", true),
+            Err(Error::Locked)
+        ));
+    }
+
+    #[test]
+    fn opens_what_older_versions_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("nested").join("accounts.dat");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old =
+            br#"[{"user_id":1,"username":"a","display_name":"A","cookie":"c","tracker_id":7}]"#;
+        fs::write(&path, crate::dpapi::protect(old).unwrap()).unwrap();
+        assert_eq!(order(&reopen(&folder)), [1]);
+
+        let envelope = seal::lock(old, &Key::new(PASSWORD).unwrap()).unwrap();
+        let locked = [&b"AMLOCK1\0"[..], &envelope].concat();
+        fs::write(&path, crate::dpapi::protect(&locked).unwrap()).unwrap();
+        let store = reopen(&folder);
+        assert!(store.lock_view().whole_app && matches!(store.all(), Err(Error::Locked)));
+        store.unlock(PASSWORD).unwrap();
+        assert_eq!(order(&store), [1]);
+        store.edit(1, |it| it.alias = "x".into()).unwrap();
+        let again = reopen(&folder);
+        assert!(matches!(again.all(), Err(Error::Locked)));
+        again.unlock(PASSWORD).unwrap();
+        assert_eq!(again.get(1).unwrap().alias, "x");
+    }
+
+    #[test]
+    fn letting_go_never_locks_what_was_just_unlocked() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = grouped(&folder);
+        store.lock().unwrap();
+        store.unlock(PASSWORD).unwrap();
+        store.let_go().unwrap();
+        assert!(!store.is_locked());
+        assert_eq!(order(&store), [1, 2, 3]);
+    }
+
+    #[test]
+    fn nothing_is_lost_when_locking_and_unlocking_race() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = grouped(&folder);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    for _ in 0..40 {
+                        let _ = store.lock();
+                        let _ = store.let_go();
+                    }
+                });
+            }
+            scope.spawn(|| {
+                for round in 0..40 {
+                    let _ = store.edit_in_memory(2, |account| account.last_used = round);
+                }
+            });
+            scope.spawn(|| {
+                for _ in 0..6 {
+                    store.unlock(PASSWORD).unwrap();
+                }
+            });
+        });
+        let again = reopen(&folder);
+        for store in [store, again] {
+            store.unlock(PASSWORD).unwrap();
+            assert_eq!(order(&store), [1, 2, 3]);
+            assert_eq!(store.get(3).unwrap().cookie, "cookie-3");
+        }
     }
 }

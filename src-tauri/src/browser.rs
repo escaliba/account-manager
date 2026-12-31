@@ -10,6 +10,7 @@ use crate::error::Result;
 use crate::login::session_cookie;
 use crate::roblox::{COOKIE_NAME, Roblox};
 use crate::store::{Account, Store};
+use crate::watch::Watch;
 
 const HOME: &str = "https://www.roblox.com/home";
 const CHECK: Duration = Duration::from_secs(5);
@@ -19,7 +20,7 @@ pub fn folder<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf> {
 }
 
 pub fn open<R: Runtime>(app: &AppHandle<R>, account: Account) -> Result<()> {
-    let label = format!("browser-{}", account.user_id);
+    let label = label(account.user_id);
     if let Some(open) = app.get_webview_window(&label) {
         let _ = open.unminimize();
         return Ok(open.set_focus()?);
@@ -46,6 +47,8 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, account: Account) -> Result<()> {
             if app.get_webview_window(&label).is_none() {
                 return;
             }
+            let watch = app.state::<Watch>();
+            let _using = watch.use_cookie().await;
             let Some(cookie) = session_cookie(&window, &home).await else {
                 continue;
             };
@@ -57,7 +60,7 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, account: Account) -> Result<()> {
                 let saved = cookie.clone();
                 let _ = app
                     .state::<Store>()
-                    .edit(account.user_id, |account| account.cookie = saved);
+                    .edit_in_memory(account.user_id, |account| account.cookie = saved);
             }
             last = cookie;
         }
@@ -65,12 +68,16 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, account: Account) -> Result<()> {
     Ok(())
 }
 
-pub fn close_all<R: Runtime>(app: &AppHandle<R>) {
-    for (label, window) in app.webview_windows() {
-        if label.starts_with("browser-") {
+pub fn close<R: Runtime>(app: &AppHandle<R>, user_ids: &[u64]) {
+    for user_id in user_ids {
+        if let Some(window) = app.get_webview_window(&label(*user_id)) {
             let _ = window.destroy();
         }
     }
+}
+
+fn label(user_id: u64) -> String {
+    format!("browser-{user_id}")
 }
 
 fn login_cookie(value: &str) -> Cookie<'static> {

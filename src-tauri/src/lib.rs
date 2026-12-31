@@ -8,8 +8,10 @@ mod error;
 mod files;
 mod fps;
 mod import;
+mod inside;
 mod instance;
 mod launch;
+mod locking;
 mod login;
 mod pictures;
 mod prefs;
@@ -23,6 +25,7 @@ mod target;
 mod titles;
 mod vault;
 mod watch;
+mod wipe;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -30,7 +33,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn;
 use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime, State, WindowEvent};
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 
 use api::Api;
 use error::{Error, Result};
@@ -40,9 +43,12 @@ use prefs::{Game, Prefs, Saved, Settings};
 use queue::Queue;
 use roblox::{Roblox, ServerPage};
 use signin::SignInFiles;
-use store::{Account, Store};
+use store::{Account, LockView, Store};
 use target::{Destination, Target};
 use watch::{Busy, Live, Watch};
+
+#[global_allocator]
+static MEMORY: wipe::Wiping = wipe::Wiping;
 
 #[derive(Serialize)]
 struct AccountView {
@@ -94,15 +100,20 @@ struct Status {
     running: usize,
     api_port: Option<u16>,
     api_problem: Option<String>,
-    has_password: bool,
     live: HashMap<u64, Live>,
 }
 
 #[derive(Serialize)]
-struct Start {
-    locked: bool,
-    problem: Option<String>,
+struct Listing {
     accounts: Vec<AccountView>,
+    lock: LockView,
+}
+
+#[derive(Serialize)]
+struct Start {
+    problem: Option<String>,
+    #[serde(flatten)]
+    listing: Listing,
     avatars: HashMap<u64, String>,
     games: Games,
 }
@@ -144,67 +155,85 @@ impl Detail {
 
 #[tauri::command(async)]
 fn start(store: State<'_, Store>, prefs: State<'_, Prefs>, pictures: State<'_, Pictures>) -> Start {
-    let (accounts, saved) = (store.all(), prefs.get());
-    let locked = store.vault().is_locked();
-    let problem = match (&accounts, &saved) {
-        (Err(error), _) if !locked => Some(error.to_string()),
-        (_, Err(error)) => Some(error.to_string()),
-        _ if store.vault().restored() || prefs.restored() => {
+    let (listing, saved) = (list(&store), prefs.get());
+    let problem = match (&listing, &saved) {
+        (Err(error), _) | (_, Err(error)) => Some(error.to_string()),
+        _ if store.restored() || prefs.restored() => {
             Some("Saved data was damaged, the last good copy is back".into())
         }
         _ => None,
     };
     Start {
-        avatars: match locked {
-            true => HashMap::new(),
-            false => pictures.saved(Kind::Avatar),
-        },
-        locked,
+        avatars: avatars(&store, &pictures),
         problem,
-        accounts: accounts
-            .unwrap_or_default()
-            .into_iter()
-            .map(AccountView::from)
-            .collect(),
+        listing: listing.unwrap_or_else(|_| Listing {
+            accounts: Vec::new(),
+            lock: store.lock_view(),
+        }),
         games: show(&saved.unwrap_or_default(), &pictures.saved(Kind::Game)),
     }
 }
 
+fn list(store: &Store) -> Result<Listing> {
+    let accounts = match store.all() {
+        Err(Error::Locked) => Vec::new(),
+        accounts => accounts?,
+    };
+    Ok(Listing {
+        accounts: accounts.into_iter().map(AccountView::from).collect(),
+        lock: store.lock_view(),
+    })
+}
+
+fn avatars(store: &Store, pictures: &Pictures) -> HashMap<u64, String> {
+    let mut avatars = pictures.saved(Kind::Avatar);
+    let readable = store.readable_ids();
+    avatars.retain(|user_id, _| readable.contains(user_id));
+    avatars
+}
+
 #[tauri::command(async)]
 fn unlock(store: State<'_, Store>, watch: State<'_, Watch>, password: String) -> Result<()> {
-    store.vault().unlock(&password)?;
+    watch.used();
+    store.unlock(&password)?;
     watch.look_soon();
     Ok(())
 }
 
+#[tauri::command(async)]
+fn lock<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+    locking::lock(&app, &instance::clients())
+}
+
 #[tauri::command]
-async fn lock<R: Runtime>(app: AppHandle<R>) -> Result<()> {
-    let queue = app.state::<Queue>();
-    queue.stop();
-    // a launch in progress may still have to save a renewed cookie
-    let finished = async {
-        while queue.is_busy() {
-            sleep(Duration::from_millis(50)).await;
-        }
-    };
-    let _ = timeout(Duration::from_secs(10), finished).await;
-    let watch = app.state::<Watch>();
-    let _paused = timeout(Duration::from_secs(10), watch.pause()).await;
-    browser::close_all(&app);
-    app.state::<Store>().vault().lock()?;
-    watch.forget_presence();
-    Ok(())
+fn in_use(watch: State<'_, Watch>) {
+    watch.used();
 }
 
 #[tauri::command(async)]
-fn set_app_password(store: State<'_, Store>, current: String, new: String) -> Result<()> {
+fn lock_group(store: State<'_, Store>, group: String, wanted: bool) -> Result<()> {
+    store.lock_group(&group, wanted)
+}
+
+#[tauri::command(async)]
+fn lock_whole_app(store: State<'_, Store>, wanted: bool) -> Result<()> {
+    store.lock_whole_app(wanted)
+}
+
+#[tauri::command(async)]
+fn set_app_password(
+    store: State<'_, Store>,
+    current: String,
+    new: String,
+    whole_app: bool,
+) -> Result<()> {
     let new = Some(new.as_str()).filter(|new| !new.is_empty());
-    store.vault().set_password(&current, new)
+    store.set_password(&current, new, whole_app)
 }
 
 #[tauri::command]
-fn list_accounts(store: State<'_, Store>) -> Result<Vec<AccountView>> {
-    Ok(store.all()?.into_iter().map(AccountView::from).collect())
+fn list_accounts(store: State<'_, Store>) -> Result<Listing> {
+    list(&store)
 }
 
 #[tauri::command]
@@ -232,7 +261,8 @@ async fn refresh_avatars(
 ) -> Result<HashMap<u64, String>> {
     let ids: Vec<u64> = store.all()?.iter().map(|saved| saved.user_id).collect();
     let current = roblox.avatars(&ids).await?;
-    pictures.refresh(&roblox, Kind::Avatar, current).await
+    pictures.refresh(&roblox, Kind::Avatar, current).await?;
+    Ok(avatars(&store, &pictures))
 }
 
 #[tauri::command(async)]
@@ -303,6 +333,7 @@ async fn join<R: Runtime>(
     shuffle: bool,
     force: bool,
 ) -> Result<Vec<Busy>> {
+    app.state::<Store>().check(&user_ids)?;
     let (free, busy) = free_and_busy(&app, user_ids, force).await;
     if !free.is_empty() {
         actions::join(&app, &free, &place, &job, shuffle).await?;
@@ -317,6 +348,7 @@ async fn follow<R: Runtime>(
     username: String,
     force: bool,
 ) -> Result<Vec<Busy>> {
+    app.state::<Store>().check(&user_ids)?;
     let (free, busy) = free_and_busy(&app, user_ids, force).await;
     if !free.is_empty() {
         actions::follow(&app, &free, &username).await?;
@@ -386,14 +418,10 @@ fn status(
     Status {
         multi: settings.multi,
         ready: locks.set(settings.multi),
-        running: instance::clients().len(),
+        running: watch.open(),
         api_port: settings.api.then_some(settings.api_port),
         api_problem: api.problem(),
-        has_password: store.vault().has_password(),
-        live: match store.vault().is_locked() {
-            true => HashMap::new(),
-            false => watch.live(settings.rejoin),
-        },
+        live: watch.live(settings.rejoin, &store.readable_ids()),
     }
 }
 
@@ -519,6 +547,9 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         start,
         unlock,
         lock,
+        in_use,
+        lock_group,
+        lock_whole_app,
         set_app_password,
         list_accounts,
         add_account,

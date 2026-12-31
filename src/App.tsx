@@ -8,6 +8,8 @@ import {
   type Detail,
   type Game,
   type Games,
+  type Listing,
+  type Lock,
   type Progress,
   type Status,
   addByLogin,
@@ -20,10 +22,12 @@ import {
   listAccounts,
   loadGames,
   loadStatus,
-  lock,
+  lock as lockUp,
+  lockGroup,
   moveAccounts,
   onAccountsChanged,
   onLaunch,
+  onLocked,
   openBrowser,
   placeInfo,
   refreshAvatars,
@@ -34,16 +38,17 @@ import {
   start,
   stopLaunches,
 } from "./api";
-import { SORTS, type Sort, arrange } from "./arrange";
+import { type Group, SORTS, type Sort, arrange } from "./arrange";
 import { Details } from "./Details";
 import { GamesView } from "./GamesView";
 import { Icon } from "./Icon";
 import { ImportPanel } from "./ImportPanel";
-import { LockScreen } from "./LockScreen";
-import { AccountMenu, type Point, type TextField, TextMenu } from "./Menu";
+import { AccountMenu, GroupMenu, type Point, type TextField, TextMenu } from "./Menu";
 import { ServersView } from "./ServersView";
 import { SettingsView } from "./SettingsView";
 import { TitleBar } from "./TitleBar";
+import { Unlock } from "./Unlock";
+import { useActivity } from "./useActivity";
 import { useStored } from "./useStored";
 import "./App.css";
 
@@ -52,11 +57,17 @@ const NOTICE_TIME = 4000;
 const PROBLEM_TIME = 12000;
 const LOOKUP_DELAY = 350;
 const CANCEL_DELAY = 400;
+const NO_LOCK: Lock = { has_password: false, locked: false, whole_app: false, groups: [] };
 const SECRETS: Detail[] = ["password", "login", "cookie"];
 
 interface Taken {
   busy: Busy[];
   force: () => void;
+}
+
+interface Asking {
+  group: string;
+  lockAfter: boolean;
 }
 
 interface Notice {
@@ -67,6 +78,10 @@ interface Notice {
 export default function App() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [stage, setStage] = useState<"starting" | "locked" | "open">("starting");
+  const [guard, setGuard] = useState<Lock>(NO_LOCK);
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const [toLock, setToLock] = useState<{ group: string | null } | null>(null);
+  const [groupMenu, setGroupMenu] = useState<{ at: Point; group: Group } | null>(null);
   const [avatars, setAvatars] = useState<Avatars>({});
   const [games, setGames] = useState<Games>({ favorites: [], recent: [] });
   const [progress, setProgress] = useState<Record<number, Progress>>({});
@@ -89,6 +104,7 @@ export default function App() {
   const [textMenu, setTextMenu] = useState<{ at: Point; field: TextField } | null>(null);
   const [stoppable, setStoppable] = useState(false);
   const [busy, setBusy] = useState<"login" | "join" | "follow" | null>(null);
+  const lastStatus = useRef("");
   const placeField = useRef<HTMLInputElement>(null);
   const userField = useRef<HTMLInputElement>(null);
 
@@ -97,13 +113,19 @@ export default function App() {
     setNotice({ text: String(error), failed: true });
   }, []);
 
+  const show = useCallback(({ accounts, lock }: Listing) => {
+    setAccounts(accounts);
+    setGuard(lock);
+    setStage(lock.locked && lock.whole_app ? "locked" : "open");
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
-      setAccounts(await listAccounts());
+      show(await listAccounts());
     } catch (error) {
       complain(error);
     }
-  }, [complain]);
+  }, [show, complain]);
 
   const updateAvatars = useCallback(() => {
     refreshAvatars().then(setAvatars, () => undefined);
@@ -112,19 +134,18 @@ export default function App() {
   const begin = useCallback(async () => {
     try {
       const saved = await start();
-      setAccounts(saved.accounts);
+      show(saved);
       setAvatars(saved.avatars);
       setGames(saved.games);
-      setStage(saved.locked ? "locked" : "open");
       if (saved.problem) complain(saved.problem);
-      if (saved.locked) return;
+      if (saved.lock.locked && saved.lock.whole_app) return;
       updateAvatars();
       refreshGames().then(setGames, () => undefined);
     } catch (error) {
       setStage("open");
       complain(error);
     }
-  }, [complain, updateAvatars]);
+  }, [show, complain, updateAvatars]);
 
   const showGames = useCallback(async () => {
     try {
@@ -136,7 +157,15 @@ export default function App() {
   }, [complain]);
 
   const checkStatus = useCallback(() => {
-    loadStatus().then(setStatus, () => setStatus(null));
+    loadStatus().then(
+      (next) => {
+        const text = JSON.stringify(next);
+        if (text === lastStatus.current) return;
+        lastStatus.current = text;
+        setStatus(next);
+      },
+      () => setStatus(null),
+    );
   }, []);
 
   useEffect(() => void begin(), [begin]);
@@ -159,8 +188,12 @@ export default function App() {
 
   useEffect(() => {
     checkStatus();
-    const timer = setInterval(checkStatus, STATUS_INTERVAL);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => !document.hidden && checkStatus(), STATUS_INTERVAL);
+    document.addEventListener("visibilitychange", checkStatus);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkStatus);
+    };
   }, [checkStatus]);
 
   useEffect(() => {
@@ -181,11 +214,27 @@ export default function App() {
       }
     });
     const edits = onAccountsChanged(() => void refresh());
+    const locks = onLocked(() => {
+      setSelected(new Set());
+      setMenu(null);
+      setGroupMenu(null);
+      setAsking(null);
+      void refresh();
+      checkStatus();
+    });
     return () => {
+      void locks.then((stop) => stop());
       void launches.then((stop) => stop());
       void edits.then((stop) => stop());
     };
-  }, [refresh, complain]);
+  }, [refresh, checkStatus, complain]);
+
+  useEffect(() => {
+    if (stage !== "locked") return;
+    setImporting(false);
+    setNotice(null);
+    setView("accounts");
+  }, [stage]);
 
   useEffect(() => {
     if (!notice) return;
@@ -218,7 +267,10 @@ export default function App() {
     };
   }, [place, games]);
 
-  const groups = useMemo(() => arrange(accounts, query, sort as Sort), [accounts, query, sort]);
+  const groups = useMemo(
+    () => arrange(accounts, guard, query, sort as Sort),
+    [accounts, guard, query, sort],
+  );
   const groupNames = useMemo(
     () => [...new Set(accounts.map((account) => account.group))].sort(),
     [accounts],
@@ -229,6 +281,7 @@ export default function App() {
   const chosen = picked.length === 0 && accounts.length === 1 ? accounts : picked;
 
   const hidden = hide === "yes";
+  useActivity();
   useEffect(() => void hideNames(hidden), [hidden]);
   const nameOf = useCallback(
     (account: Account) => {
@@ -372,23 +425,89 @@ export default function App() {
     await showGames();
   };
 
-  const lockUp = async () => {
+  const lockThis = async (group: string) => {
+    if (guard.whole_app) {
+      return complain('The whole app gets locked. Turn off "Ask for it on start" to lock one group.');
+    }
+    if (!guard.has_password) {
+      setToLock({ group });
+      setView("settings");
+      return;
+    }
+    if (guard.locked) return setAsking({ group, lockAfter: true });
     try {
-      await lock();
-      setSelected(new Set());
-      setImporting(false);
-      setNotice(null);
-      setView("accounts");
-      await begin();
+      await lockGroup(group, true);
+      await lockUp();
+      say(`Locked ${group}`);
     } catch (error) {
       complain(error);
+      await refresh();
+    }
+  };
+
+  const releaseThis = async (group: string) => {
+    try {
+      await lockGroup(group, false);
+      say(`${group} opens without the password now`);
+    } catch (error) {
+      complain(error);
+    }
+    await refresh();
+  };
+
+  const unlocked = async () => {
+    const next = asking;
+    setAsking(null);
+    if (!next?.lockAfter) return begin();
+    try {
+      await lockGroup(next.group, true);
+      await lockUp();
+      say(`Locked ${next.group}`);
+    } catch (error) {
+      complain(error);
+      await begin();
+    }
+  };
+
+  const passwordSaved = async () => {
+    const group = toLock?.group ?? null;
+    setToLock(null);
+    try {
+      if (group !== null) {
+        await lockGroup(group, true);
+        await lockUp();
+        setView("accounts");
+        say(`Locked ${group}`);
+      } else setNotice(null);
+    } catch (error) {
+      complain(error);
+    }
+    await refresh();
+  };
+
+  const pressLock = () => {
+    const [first] = guard.groups;
+    if (!guard.has_password) {
+      setToLock({ group: null });
+      setView("settings");
+    } else if (guard.locked && first) {
+      setView("accounts");
+      setAsking({ group: first.name, lockAfter: false });
+    } else if (guard.whole_app || first) lockUp().catch(complain);
+    else {
+      setView("accounts");
+      complain("Right-click a group to lock it");
     }
   };
 
   const closeMenu = useCallback(() => setMenu(null), []);
   const closeTextMenu = useCallback(() => setTextMenu(null), []);
   const closeImport = useCallback(() => setImporting(false), []);
-  const closeSettings = useCallback(() => setView("accounts"), []);
+  const closeGroupMenu = useCallback(() => setGroupMenu(null), []);
+  const closeSettings = useCallback(() => {
+    setToLock(null);
+    setView("accounts");
+  }, []);
   const settingsSaved = () => {
     setNotice(null);
     checkStatus();
@@ -419,24 +538,32 @@ export default function App() {
       <TitleBar
         title={stage === "locked" ? "Locked" : view === "settings" ? "Settings" : "Accounts"}
         locked={stage !== "open"}
-        canLock={status?.has_password ?? false}
+        groupsLocked={guard.locked && guard.groups.length > 0}
         hidden={hidden}
         settingsOpen={view === "settings"}
-        onLock={() => void lockUp()}
+        onLock={pressLock}
         onHide={() => setHide(hidden ? "" : "yes")}
-        onSettings={() => setView((now) => (now === "settings" ? "accounts" : "settings"))}
+        onSettings={() => {
+          setToLock(null);
+          setView((now) => (now === "settings" ? "accounts" : "settings"));
+        }}
       />
       {stage === "starting" ? (
         <main />
       ) : stage === "locked" ? (
-        <LockScreen onUnlocked={begin} />
+        <Unlock className="locked" onUnlocked={begin} />
       ) : view === "settings" ? (
         <SettingsView
+          key={toLock ? "password" : "all"}
           problem={status?.api_problem ?? null}
-          hasPassword={status?.has_password ?? false}
+          lock={guard}
+          setsPassword={toLock !== null}
+          forGroup={toLock?.group ?? null}
           hidden={hidden}
           onError={complain}
           onSaved={settingsSaved}
+          onLockChanged={refresh}
+          onPassword={passwordSaved}
           onClose={closeSettings}
         />
       ) : (
@@ -504,6 +631,10 @@ export default function App() {
                 hidden={hidden}
                 nameOf={nameOf}
                 empty={empty}
+                asking={asking?.group ?? null}
+                onAsk={(group) => setAsking(group === null ? null : { group, lockAfter: false })}
+                onUnlocked={unlocked}
+                onGroupMenu={(at, group) => setGroupMenu({ at, group })}
                 onSelect={setSelected}
                 onLaunch={launch}
                 onMove={(ids, group, before) => void move(ids, group, before)}
@@ -697,6 +828,16 @@ export default function App() {
         <span className="count">{status?.running ?? 0} open</span>
       </footer>
 
+      {groupMenu && (
+        <GroupMenu
+          at={groupMenu.at}
+          lock={groupMenu.group.lock}
+          onLock={() => void lockThis(groupMenu.group.name)}
+          onUnlock={() => setAsking({ group: groupMenu.group.name, lockAfter: false })}
+          onRelease={() => void releaseThis(groupMenu.group.name)}
+          onClose={closeGroupMenu}
+        />
+      )}
       {menu && picked.length > 0 && (
         <AccountMenu
           at={menu}

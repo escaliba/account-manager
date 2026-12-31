@@ -1,17 +1,19 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::async_runtime::{spawn, spawn_blocking};
 use tauri::{AppHandle, Manager, Runtime};
-use tokio::sync::{Notify, RwLock, RwLockWriteGuard};
+use tokio::sync::{Notify, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tokio::time::{sleep, timeout};
 
 use crate::actions;
 use crate::error::{Error, Result};
 use crate::instance::{self, Client};
+use crate::locking;
 use crate::prefs::Prefs;
 use crate::queue::Queue;
 use crate::roblox::{Presence, Roblox};
@@ -230,9 +232,12 @@ pub struct Watch {
     known: Mutex<HashMap<u64, Known>>,
     titles: Mutex<Titles>,
     launched_at: Mutex<Option<Instant>>,
-    asking: RwLock<()>,
+    cookies: RwLock<()>,
     look_now: Notify,
     names_hidden: Mutex<Option<bool>>,
+    named_as_hidden: Mutex<Option<bool>>,
+    open: AtomicUsize,
+    used_at: Mutex<Option<Instant>>,
 }
 
 impl Watch {
@@ -250,16 +255,33 @@ impl Watch {
         *held(&self.launched_at) = Some(Instant::now());
     }
 
+    pub fn is_starting(&self, now: Instant) -> bool {
+        held(&self.launched_at).is_some_and(|at| now < at + STARTING)
+    }
+
+    pub fn open(&self) -> usize {
+        self.open.load(Ordering::Relaxed)
+    }
+
+    pub fn used(&self) {
+        *held(&self.used_at) = Some(Instant::now());
+    }
+
+    pub fn unused_for(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(*held(&self.used_at).get_or_insert(now))
+    }
+
     pub fn is_dropped(&self, user_id: u64) -> bool {
         held(&self.known)
             .get(&user_id)
             .is_some_and(|person| person.dropped(Instant::now()).is_some())
     }
 
-    pub fn live(&self, rejoins: bool) -> HashMap<u64, Live> {
+    pub fn live(&self, rejoins: bool, readable: &HashSet<u64>) -> HashMap<u64, Live> {
         let now = Instant::now();
         held(&self.known)
             .iter()
+            .filter(|(user_id, _)| readable.contains(user_id))
             .map(|(user_id, person)| (*user_id, person.live(now, rejoins)))
             .collect()
     }
@@ -272,14 +294,20 @@ impl Watch {
         self.look_now.notify_one();
     }
 
-    // a renewed cookie from a question still under way must be saved before the accounts are locked
-    pub async fn pause(&self) -> RwLockWriteGuard<'_, ()> {
-        self.asking.write().await
+    pub async fn use_cookie(&self) -> RwLockReadGuard<'_, ()> {
+        self.cookies.read().await
     }
 
-    pub fn forget_presence(&self) {
-        for person in held(&self.known).values_mut() {
-            person.presence = None;
+    pub fn no_cookie_in_use(&self) -> Option<RwLockWriteGuard<'_, ()>> {
+        self.cookies.try_write().ok()
+    }
+
+    pub fn forget_presence(&self, user_ids: &[u64]) {
+        let mut known = held(&self.known);
+        for user_id in user_ids {
+            if let Some(person) = known.get_mut(user_id) {
+                person.presence = None;
+            }
         }
     }
 }
@@ -291,8 +319,11 @@ fn held<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 pub async fn run<R: Runtime>(app: AppHandle<R>) {
     let looks = async {
         loop {
-            let count = look(&app).await;
-            let wait = LOOK_EVERY.max(Duration::from_secs(count as u64));
+            // nobody sees the dots of a minimized window, and joining asks again anyway
+            let wait = match is_minimized(&app) {
+                true => TICK,
+                false => LOOK_EVERY.max(Duration::from_secs(look(&app).await as u64)),
+            };
             let _ = timeout(wait, app.state::<Watch>().look_now.notified()).await;
         }
     };
@@ -309,30 +340,46 @@ pub async fn run<R: Runtime>(app: AppHandle<R>) {
     tokio::join!(looks, ticks);
 }
 
+fn is_minimized<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.get_webview_window("main")
+        .is_some_and(|window| window.is_minimized().unwrap_or(false))
+}
+
 fn tick<R: Runtime>(app: &AppHandle<R>) -> Vec<u64> {
     let now = Instant::now();
     let watch = app.state::<Watch>();
     let settings = app.state::<Prefs>().settings();
     let clients = instance::clients();
-    let starting = held(&watch.launched_at).is_some_and(|at| now < at + STARTING);
+    watch.open.store(clients.len(), Ordering::Relaxed);
     app.state::<SignInFiles>()
-        .hold(settings.multi && (starting || !clients.is_empty()));
+        .hold(settings.multi && (watch.is_starting(now) || !clients.is_empty()));
+    locking::lock_if_unused(app, &settings, &clients);
+    locking::settle(app, &clients);
 
-    let (Ok(accounts), Ok(folder)) = (app.state::<Store>().all(), actions::roblox_folder(app))
-    else {
+    let Ok(folder) = actions::roblox_folder(app) else {
         return Vec::new();
     };
     let logs = folder.join("logs");
-    let hidden = *held(&watch.names_hidden);
-    let mut titles = HashMap::new();
+    let (accounts, locked) = {
+        let store = app.state::<Store>();
+        (store.in_memory(), store.is_locked())
+    };
+    let hidden = held(&watch.names_hidden).filter(|_| settings.name_windows);
+    let same_names = std::mem::replace(&mut *held(&watch.named_as_hidden), hidden) == hidden;
+    let mut titles = match locked && same_names {
+        true => held(&watch.titles).given_to(&clients),
+        false => HashMap::new(),
+    };
     let mut due = Vec::new();
     let mut known = held(&watch.known);
-    known.retain(|user_id, _| accounts.iter().any(|it| it.user_id == *user_id));
+    if !locked {
+        known.retain(|user_id, _| accounts.iter().any(|it| it.user_id == *user_id));
+    }
     for (place, account) in accounts.iter().enumerate() {
         let own = clients
             .iter()
             .filter(|client| client.tracker_id == account.tracker_id);
-        if let Some(hidden) = hidden.filter(|_| settings.name_windows) {
+        if let Some(hidden) = hidden {
             let title = title(account, place, hidden);
             titles.extend(own.clone().map(|it| (it.process_id, title.clone())));
         }
@@ -394,8 +441,8 @@ async fn look<R: Runtime>(app: &AppHandle<R>) -> usize {
 
 async fn ask<R: Runtime>(app: &AppHandle<R>, user_id: u64) -> Result<Presence> {
     let watch = app.state::<Watch>();
-    let _asking = watch.asking.read().await;
-    let account = app.state::<Store>().get(user_id)?;
+    let _using = watch.use_cookie().await;
+    let account = app.state::<Store>().get_in_memory(user_id)?;
     let mut cookie = account.cookie.clone();
     let found = app.state::<Roblox>().presence(&mut cookie, user_id).await;
     let kept = actions::keep_cookie(app, &account, cookie);

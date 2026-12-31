@@ -31,6 +31,8 @@ pub async fn join<R: Runtime>(
     let target = match target::parse(place, job)? {
         Destination::Ready(target) => target,
         Destination::Shared { code, kind } => {
+            let watch = app.state::<Watch>();
+            let _using = watch.use_cookie().await;
             let mut cookie = first.cookie.clone();
             let roblox = app.state::<Roblox>();
             let target = roblox.open_share(&mut cookie, &code, kind).await;
@@ -99,8 +101,11 @@ pub async fn follow<R: Runtime>(
     let roblox = app.state::<Roblox>();
     let user_id = roblox.user_id(username).await?;
     let mut cookie = first.cookie.clone();
+    let watch = app.state::<Watch>();
+    let using = watch.use_cookie().await;
     let presence = roblox.presence(&mut cookie, user_id).await;
     keep_cookie(app, &first, cookie)?;
+    drop(using);
     if presence.is_ok_and(|presence| !presence.is_playing()) {
         return Err(Error::NotInGame(username.to_owned()));
     }
@@ -139,7 +144,9 @@ async fn launch<R: Runtime>(
     user_id: u64,
     target: Target,
 ) -> Result<Option<String>> {
-    let account = app.state::<Store>().get(user_id)?;
+    let watch = app.state::<Watch>();
+    let _using = watch.use_cookie().await;
+    let account = app.state::<Store>().get_in_memory(user_id)?;
     let settings = app.state::<Prefs>().settings();
     app.state::<Locks>().set(settings.multi);
     let mut cookie = account.cookie.clone();
@@ -147,7 +154,6 @@ async fn launch<R: Runtime>(
     keep_cookie(&app, &account, cookie)?;
     let ticket = ticket?;
 
-    let watch = app.state::<Watch>();
     watch.launching();
     app.state::<SignInFiles>().hold(settings.multi);
     let close_old = settings.close_old || watch.is_dropped(user_id);
@@ -162,7 +168,7 @@ async fn launch<R: Runtime>(
     });
     let fps = started.await??;
     app.state::<Store>()
-        .edit(user_id, |account| account.last_used = now())?;
+        .edit_in_memory(user_id, |account| account.last_used = now())?;
     Ok(match fps {
         Some(Err(error)) => Some(format!("FPS not set: {error}")),
         _ => None,
@@ -192,7 +198,8 @@ pub fn keep_cookie<R: Runtime>(
     if cookie == account.cookie {
         return Ok(());
     }
-    app.state::<Store>().edit(account.user_id, |saved| {
+    let store = app.state::<Store>();
+    store.edit_in_memory(account.user_id, |saved| {
         if saved.cookie == account.cookie {
             saved.cookie = cookie;
         }
@@ -224,6 +231,8 @@ async fn shared_place<R: Runtime>(app: &AppHandle<R>, game: &Game) -> Option<u64
     let Ok(Destination::Shared { code, kind }) = target::parse_place(&game.text) else {
         return None;
     };
+    let watch = app.state::<Watch>();
+    let _using = watch.use_cookie().await;
     for account in app.state::<Store>().all().ok()? {
         let mut cookie = account.cookie.clone();
         let roblox = app.state::<Roblox>();

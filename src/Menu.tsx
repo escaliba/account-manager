@@ -147,6 +147,37 @@ export function AccountMenu(props: AccountMenuProps) {
   );
 }
 
+interface GroupMenuProps {
+  at: Point;
+  lock: "none" | "open" | "shut";
+  onLock: () => void;
+  onUnlock: () => void;
+  onRelease: () => void;
+  onClose: () => void;
+}
+
+export function GroupMenu({ at, lock, onLock, onUnlock, onRelease, onClose }: GroupMenuProps) {
+  const item = (label: string, act: () => void) => (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        act();
+        onClose();
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <Menu at={at} label="Group" takesFocus onClose={onClose}>
+      {lock === "shut" ? item("Unlock", onUnlock) : item("Lock group", onLock)}
+      {lock === "open" && item("Remove lock", onRelease)}
+    </Menu>
+  );
+}
+
 export type TextField = HTMLInputElement | HTMLTextAreaElement;
 
 interface TextMenuProps {

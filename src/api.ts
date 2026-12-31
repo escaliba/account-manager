@@ -26,10 +26,20 @@ export interface Games {
   recent: Game[];
 }
 
-export interface Start {
+export interface Lock {
+  has_password: boolean;
   locked: boolean;
-  problem: string | null;
+  whole_app: boolean;
+  groups: { name: string; count: number }[];
+}
+
+export interface Listing {
   accounts: Account[];
+  lock: Lock;
+}
+
+export interface Start extends Listing {
+  problem: string | null;
   avatars: Avatars;
   games: Games;
 }
@@ -45,7 +55,6 @@ export interface Status {
   running: number;
   api_port: number | null;
   api_problem: string | null;
-  has_password: boolean;
   live: Record<string, Live>;
 }
 
@@ -76,6 +85,8 @@ export interface Settings {
   rejoin: boolean;
   name_windows: boolean;
   save_passwords: boolean;
+  auto_lock: boolean;
+  auto_lock_after: number;
   async_launch: boolean;
   delay: number;
   limit_fps: boolean;
@@ -100,10 +111,14 @@ export type Detail = "username" | "password" | "login" | "cookie" | "user_id" | 
 export const start = () => invoke<Start>("start");
 export const unlock = (password: string) => invoke<void>("unlock", { password });
 export const lock = () => invoke<void>("lock");
-export const setAppPassword = (current: string, next: string) =>
-  invoke<void>("set_app_password", { current, new: next });
+export const inUse = () => invoke<void>("in_use");
+export const lockGroup = (group: string, wanted: boolean) =>
+  invoke<void>("lock_group", { group, wanted });
+export const lockWholeApp = (wanted: boolean) => invoke<void>("lock_whole_app", { wanted });
+export const setAppPassword = (current: string, next: string, wholeApp: boolean) =>
+  invoke<void>("set_app_password", { current, new: next, wholeApp });
 
-export const listAccounts = () => invoke<Account[]>("list_accounts");
+export const listAccounts = () => invoke<Listing>("list_accounts");
 export const refreshAvatars = () => invoke<Avatars>("refresh_avatars");
 export const addByLogin = () => invoke<Account>("add_account");
 export const importAccounts = (text: string) => invoke<Report>("import_accounts", { text });
@@ -151,3 +166,4 @@ export const onLaunch = (react: (progress: Progress) => void) =>
 export const onImport = (react: (step: [number, number]) => void) =>
   listen<[number, number]>("import", (event) => react(event.payload));
 export const onAccountsChanged = (react: () => void) => listen("accounts", react);
+export const onLocked = (react: () => void) => listen("locked", react);

@@ -47,14 +47,14 @@ fn save<R: Runtime>(
 }
 
 pub async fn log_in<R: Runtime>(app: &AppHandle<R>, typed: Option<Typed>) -> Result<Account> {
-    app.state::<Store>().all()?;
+    app.state::<Store>().can_add()?;
     let roblox = app.state::<Roblox>();
     let (user, cookie, password) = login::run(app, &roblox, typed).await?;
     save(app, user, cookie, password)
 }
 
 pub async fn import<R: Runtime>(app: &AppHandle<R>, text: &str) -> Result<Report> {
-    app.state::<Store>().all()?;
+    app.state::<Store>().can_add()?;
     let mut report = Report::default();
     let (mut cookies, mut logins) = (Vec::new(), Vec::new());
     for (line, entry) in import::parse(text) {

@@ -1,32 +1,41 @@
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import {
+  type Lock,
   type Settings,
   copyApiPassword,
   loadSettings,
+  lockWholeApp,
   saveSettings,
   setAppPassword,
 } from "./api";
 import { Icon } from "./Icon";
+import { Unlock } from "./Unlock";
 
 type Toggle = {
   [Key in keyof Settings]: Settings[Key] extends boolean ? Key : never;
 }[keyof Settings];
-type Amount = "delay" | "fps" | "api_port";
+type Amount = "delay" | "fps" | "api_port" | "auto_lock_after";
 
 interface Props {
   problem: string | null;
-  hasPassword: boolean;
+  lock: Lock;
+  setsPassword: boolean;
+  forGroup: string | null;
   hidden: boolean;
   onError: (error: unknown) => void;
   onSaved: () => void;
+  onLockChanged: () => Promise<void>;
+  onPassword: () => Promise<void>;
   onClose: () => void;
 }
 
 export function SettingsView(props: Props) {
-  const { problem, hasPassword, hidden, onError, onSaved, onClose } = props;
+  const { problem, lock, setsPassword, forGroup, hidden, onError, onSaved, onClose } = props;
+  const { onLockChanged, onPassword } = props;
   const [settings, setSettings] = useState<Settings | null>(null);
   const [copied, setCopied] = useState(false);
-  const [changing, setChanging] = useState(false);
+  const [changing, setChanging] = useState(setsPassword);
+  const [asking, setAsking] = useState(false);
 
   useEffect(() => {
     loadSettings().then(setSettings, onError);
@@ -86,6 +95,16 @@ export function SettingsView(props: Props) {
       }}
     />
   );
+
+  const askOnStart = async (wanted: boolean) => {
+    try {
+      await lockWholeApp(wanted);
+      setAsking(false);
+    } catch (error) {
+      onError(error);
+    }
+    await onLockChanged();
+  };
 
   const copy = async () => {
     try {
@@ -164,18 +183,51 @@ export function SettingsView(props: Props) {
           <div className="row wide">
             <span>App password</span>
             <button type="button" aria-expanded={changing} onClick={() => setChanging(!changing)}>
-              {changing ? "Cancel" : hasPassword ? "Change" : "Set"}
+              {changing ? "Cancel" : lock.has_password ? "Change" : "Set"}
             </button>
           </div>
           {changing && (
             <PasswordForm
-              hasPassword={hasPassword}
+              hasPassword={lock.has_password}
+              forGroup={forGroup}
               onError={onError}
-              onDone={() => {
+              onDone={async () => {
                 setChanging(false);
-                onSaved();
+                await onPassword();
               }}
             />
+          )}
+          <div className={lock.has_password ? "row" : "row off"}>
+            <label htmlFor="whole_app">Ask for it on start</label>
+            <input
+              id="whole_app"
+              type="checkbox"
+              role="switch"
+              checked={lock.whole_app}
+              disabled={!lock.has_password}
+              onChange={(event) => {
+                if (lock.locked) setAsking(!asking);
+                else void askOnStart(event.target.checked);
+              }}
+            />
+          </div>
+          {asking && (
+            <Unlock
+              className="unlock"
+              onUnlocked={() => askOnStart(!lock.whole_app)}
+              onCancel={() => setAsking(false)}
+            />
+          )}
+          {toggle(
+            "auto_lock",
+            <>
+              Lock when unused<i>minutes</i>
+            </>,
+            !lock.has_password,
+            number("auto_lock_after", "Minutes until it locks", !lock.has_password || !settings.auto_lock),
+          )}
+          {lock.has_password && !lock.whole_app && lock.groups.length === 0 && (
+            <p className="hint">Right-click a group to lock only that one.</p>
           )}
         </section>
       </div>
@@ -188,11 +240,12 @@ export function SettingsView(props: Props) {
 
 interface PasswordProps {
   hasPassword: boolean;
+  forGroup: string | null;
   onError: (error: unknown) => void;
-  onDone: () => void;
+  onDone: () => Promise<void>;
 }
 
-function PasswordForm({ hasPassword, onError, onDone }: PasswordProps) {
+function PasswordForm({ hasPassword, forGroup, onError, onDone }: PasswordProps) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [again, setAgain] = useState("");
@@ -206,8 +259,8 @@ function PasswordForm({ hasPassword, onError, onDone }: PasswordProps) {
     if (!ready || busy) return;
     setBusy(true);
     try {
-      await setAppPassword(current, next);
-      onDone();
+      await setAppPassword(current, next, forGroup === null);
+      await onDone();
     } catch (error) {
       onError(error);
     } finally {
@@ -237,7 +290,10 @@ function PasswordForm({ hasPassword, onError, onDone }: PasswordProps) {
           {removing ? "Remove" : "Save"}
         </button>
       </div>
-      <p>Asked for every time the app opens. If you forget it, the accounts can't be recovered.</p>
+      <p>
+        {forGroup !== null && `Locks ${forGroup}. `}
+        If you forget it, locked accounts can't be recovered.
+      </p>
     </form>
   );
 }
