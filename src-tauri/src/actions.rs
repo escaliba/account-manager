@@ -161,7 +161,7 @@ async fn launch<R: Runtime>(
     let limit = settings.limit_fps.then_some(settings.fps);
     let started = tauri::async_runtime::spawn_blocking(move || {
         if close_old {
-            instance::close(&[account.tracker_id]);
+            instance::close(|client| client.tracker_id == account.tracker_id);
         }
         let fps = limit.map(|cap| fps::apply(&folder, cap));
         launch::start(&ticket, &target, account.tracker_id).map(|()| fps)

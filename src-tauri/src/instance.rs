@@ -85,16 +85,14 @@ fn clients_named(name: &str) -> Vec<Client> {
         .collect()
 }
 
-pub fn close(tracker_ids: &[u64]) -> usize {
-    close_named(PLAYER, tracker_ids)
+pub fn close(wanted: impl Fn(&Client) -> bool) -> Vec<u32> {
+    close_named(PLAYER, wanted)
 }
 
-fn close_named(name: &str, tracker_ids: &[u64]) -> usize {
-    clients_named(name)
-        .iter()
-        .filter(|client| tracker_ids.contains(&client.tracker_id))
-        .filter(|client| end(client.process_id).is_ok())
-        .count()
+fn close_named(name: &str, wanted: impl Fn(&Client) -> bool) -> Vec<u32> {
+    let mut clients = clients_named(name);
+    clients.retain(|client| wanted(client) && end(client.process_id).is_ok());
+    clients.iter().map(|client| client.process_id).collect()
 }
 
 fn tracker_of(command_line: &str) -> Option<u64> {
@@ -248,10 +246,16 @@ mod tests {
             age.is_some_and(|age| age < Duration::from_secs(20)),
             "{age:?}"
         );
-        assert_eq!(close_named("cmd.exe", &[wanted]), 1);
+        assert_eq!(
+            close_named("cmd.exe", |it| it.tracker_id == wanted).len(),
+            1
+        );
         assert!(clients[0].wait().is_ok());
         assert!(clients[1].try_wait().unwrap().is_none());
-        assert_eq!(close_named("cmd.exe", &[wanted]), 0);
+        assert_eq!(
+            close_named("cmd.exe", |it| it.tracker_id == wanted).len(),
+            0
+        );
         clients[1].kill().unwrap();
         clients[1].wait().unwrap();
     }

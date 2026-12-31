@@ -324,13 +324,18 @@ main {
 }
 
 .side h2 {
+  padding-inline: 10px;
   overflow-wrap: anywhere;
 }
 
 .details h2 {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-height: 38px;
+  margin-bottom: -7px;
+  padding-block: 8px;
 }
 
 .details h2 span {
@@ -352,7 +357,6 @@ main {
 .details {
   flex: 1;
   margin-top: 5px;
-  padding-top: 10px;
   border-top: 1px solid var(--line);
 }
 
@@ -1112,7 +1116,7 @@ footer {
   font-size: 13px;
 }
 
-footer span:not(.count, .failed, .launches)::before {
+footer > span:not(.failed, .launches)::before {
   display: inline-block;
   width: 5px;
   height: 5px;
@@ -1124,7 +1128,7 @@ footer span:not(.count, .failed, .launches)::before {
   content: "";
 }
 
-footer span.ready:not(.count)::before {
+footer > span.ready::before {
   background: #fff;
 }
 
@@ -1144,8 +1148,129 @@ footer.launching::after {
   white-space: nowrap;
 }
 
-.count {
+.clients {
+  position: relative;
+}
+
+.count,
+.count:disabled,
+.count:hover:not(:disabled),
+.count:active:not(:disabled) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: auto;
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
+  opacity: 1;
+}
+
+.count:is(:hover, [aria-expanded="true"]):enabled {
+  color: #fff;
+}
+
+.count svg {
+  width: 14px;
+  height: 14px;
+  transform: rotate(180deg);
+  transition: transform var(--ease);
+}
+
+.count[aria-expanded="true"] svg {
+  transform: none;
+}
+
+.popup {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: calc(100% + 10px);
+  width: 268px;
+  padding: 6px;
+  border: 1px solid var(--line-lit);
+  border-radius: 3px;
+  background: var(--key);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 55%);
+}
+
+.windows {
+  max-height: 228px;
+  margin-bottom: 6px;
+  overflow-y: auto;
+}
+
+.windows > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 4px 0 6px;
+  border-radius: 2px;
+  color: var(--text);
+}
+
+.windows > div:hover {
+  background: rgb(255 255 255 / 4%);
+}
+
+.windows .face {
+  flex: none;
+}
+
+.windows .who {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.windows b {
+  color: var(--dim);
+}
+
+.windows .bare:is(:hover, :focus-visible) {
+  color: #f0858b;
+}
+
+.hold,
+.hold:hover:not(:disabled),
+.hold:active:not(:disabled) {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: #1b1b1e;
+  color: #f0858b;
+}
+
+.hold::before {
+  position: absolute;
+  background: rgb(240 133 139 / 50%);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.2s ease-out;
+  content: "";
+  inset: 0;
+}
+
+.hold.held:not(:disabled) {
+  border-color: rgb(240 133 139 / 60%);
+  color: #fff;
+}
+
+.hold.held::before {
+  transform: none;
+  transition: transform var(--hold) linear;
+}
+
+.hold span {
+  position: relative;
 }
 
 @property --fade {

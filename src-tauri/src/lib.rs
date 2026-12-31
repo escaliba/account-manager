@@ -32,7 +32,7 @@ mod wipe;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn;
@@ -105,11 +105,17 @@ struct Games {
 struct Status {
     multi: bool,
     ready: bool,
-    running: usize,
+    clients: Vec<OpenClient>,
     api_port: Option<u16>,
     api_problem: Option<String>,
     live: HashMap<u64, Live>,
-    open: Vec<u64>,
+}
+
+#[derive(Serialize)]
+struct OpenClient {
+    process_id: u32,
+    user_id: Option<u64>,
+    since: u64,
 }
 
 #[derive(Serialize)]
@@ -348,19 +354,13 @@ fn copy_from_accounts(store: State<'_, Store>, user_ids: Vec<u64>, what: Detail)
 }
 
 #[tauri::command(async)]
-fn terminate(
-    store: State<'_, Store>,
-    watch: State<'_, Watch>,
-    user_ids: Vec<u64>,
-) -> Result<usize> {
-    let mut tracker_ids = store.tracker_ids();
-    tracker_ids.retain(|user_id, _| user_ids.contains(user_id));
-    let tracker_ids: Vec<u64> = tracker_ids.into_values().collect();
-    let closed = instance::close(&tracker_ids);
+fn terminate(watch: State<'_, Watch>, process_ids: Vec<u32>) -> Result<usize> {
+    let closed = instance::close(|client| process_ids.contains(&client.process_id));
+    watch.closed(&closed);
     watch.look_soon();
-    match closed {
+    match closed.len() {
         0 => Err(Error::NotClosed),
-        closed => Ok(closed),
+        count => Ok(count),
     }
 }
 
@@ -499,14 +499,24 @@ fn status(
     watch: State<'_, Watch>,
 ) -> Status {
     let settings = prefs.settings();
-    let trackers = watch.open();
-    let mut open = store.tracker_ids();
-    open.retain(|_, tracker_id| trackers.contains(tracker_id));
+    let mut owners: HashMap<u64, u64> = HashMap::new();
+    for (user_id, tracker_id) in store.tracker_ids() {
+        owners.insert(tracker_id, user_id);
+    }
+    // accounts locked by an older version don't have one yet
+    owners.remove(&0);
+    let clients = watch.open().into_iter().map(|client| OpenClient {
+        process_id: client.process_id,
+        user_id: owners.get(&client.tracker_id).copied(),
+        since: client
+            .started
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis() as u64),
+    });
     Status {
         multi: settings.multi,
         ready: locks.set(settings.multi),
-        running: trackers.len(),
-        open: open.into_keys().collect(),
+        clients: clients.collect(),
         api_port: settings.api.then_some(settings.api_port),
         api_problem: api.problem(),
         live: watch.live(settings.rejoin, &store.readable_ids()),

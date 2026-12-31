@@ -42,6 +42,7 @@ import {
   terminate,
 } from "./api";
 import { type Group, SORTS, type Sort, arrange, moved } from "./arrange";
+import { Clients } from "./Clients";
 import { Details } from "./Details";
 import { GamesView } from "./GamesView";
 import { Icon } from "./Icon";
@@ -438,20 +439,27 @@ export default function App() {
     await refresh();
   };
 
-  const whose = (userIds: number[]) => {
-    if (userIds.length > 1) return `${userIds.length} accounts`;
-    const account = accounts.find((it) => it.user_id === userIds[0]);
+  const labelOf = (userId: number | null) => {
+    const account = accounts.find((it) => it.user_id === userId);
     if (account) return nameOf(account);
     const locked = guard.groups.flatMap((group) => group.accounts);
-    const name = locked.find((it) => it.user_id === userIds[0])?.username;
-    return (!hidden && name) || "an account";
+    const name = locked.find((it) => it.user_id === userId)?.username;
+    if (name) return hidden ? "Locked account" : name;
+    return "Unknown account";
   };
-  const isOpen = (userId: number) => status?.open.includes(userId) ?? false;
-  const running = picked.map((account) => account.user_id).filter(isOpen);
-  const closeRoblox = async (userIds: number[]) => {
+  const whose = (userIds: number[]) => {
+    if (userIds.length > 1) return `${userIds.length} accounts`;
+    return labelOf(userIds[0]);
+  };
+  const clients = status?.clients ?? [];
+  const clientsOf = (userIds: number[]) =>
+    clients.filter((it) => it.user_id !== null && userIds.includes(it.user_id));
+  const running = clientsOf(picked.map((account) => account.user_id));
+  const closeRoblox = async (processIds: number[]) => {
+    const [first] = clients.filter((it) => processIds.includes(it.process_id));
     try {
-      const count = await terminate(userIds);
-      say(`Terminated ${count > 1 ? `${count} instances` : whose(userIds)}`);
+      const count = await terminate(processIds);
+      say(`Terminated ${count > 1 ? `${count} instances` : labelOf(first?.user_id ?? null)}`);
     } catch (error) {
       complain(error);
     }
@@ -925,7 +933,12 @@ export default function App() {
           <span role="status" className="launches">
             {launchText}
           </span>
-          <span className="count">{status?.running ?? 0} open</span>
+          <Clients
+            clients={clients}
+            avatars={avatars}
+            labelOf={labelOf}
+            onTerminate={(processIds) => void closeRoblox(processIds)}
+          />
         </footer>
       )}
 
@@ -959,8 +972,10 @@ export default function App() {
       {sealedMenu && (
         <SealedMenu
           at={sealedMenu.at}
-          open={isOpen(sealedMenu.userId)}
-          onTerminate={() => void closeRoblox([sealedMenu.userId])}
+          open={clientsOf([sealedMenu.userId]).length > 0}
+          onTerminate={() =>
+            void closeRoblox(clientsOf([sealedMenu.userId]).map((it) => it.process_id))
+          }
           onUnlock={() => open(sealedMenu.userId)}
           onCopy={(what, label) => void copy([sealedMenu.userId], what, label)}
           onClose={closeSealedMenu}
@@ -971,7 +986,7 @@ export default function App() {
           at={menu}
           accounts={picked}
           open={running.length}
-          onTerminate={() => void closeRoblox(running)}
+          onTerminate={() => void closeRoblox(running.map((it) => it.process_id))}
           onJoin={() => launch(picked.map((account) => account.user_id))}
           onBrowser={browse}
           onCopy={(what, label) =>
