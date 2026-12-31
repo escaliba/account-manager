@@ -2,7 +2,7 @@
 
 Roblox account manager for Windows, in Rust, Tauri and React.
 
-Get the setup from [Releases](https://github.com/escaliba/account-manager/releases). It keeps itself up to date.
+Get the setup from [Releases](https://github.com/escaliba/account-manager/releases). It keeps itself up to date. Questions and ideas go in the [Discord](https://discord.gg/fnpNyCsG4u).
 
 Themes are included, and you can make your own. The default one looks like [clumsy](https://github.com/jagt/clumsy), the RAM one like [Roblox Account Manager](https://github.com/ic3w0lf22/Roblox-Account-Manager).
 

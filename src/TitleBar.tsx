@@ -1,5 +1,5 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 
 interface Props {
   title: string;
@@ -7,17 +7,19 @@ interface Props {
   groupsLocked: boolean;
   hidden: boolean;
   settingsOpen: boolean;
+  onDiscord: () => void;
   onLock: () => void;
   onHide: () => void;
   onSettings: () => void;
 }
 
 export function TitleBar(props: Props) {
-  const { title, locked, groupsLocked, hidden, settingsOpen, onLock, onHide, onSettings } = props;
+  const { title, locked, groupsLocked, hidden, settingsOpen } = props;
+  const { onDiscord, onLock, onHide, onSettings } = props;
   const appWindow = getCurrentWindow();
   const key = (
     label: string,
-    icon: Parameters<typeof Icon>[0]["name"],
+    icon: IconName,
     act: () => void,
     pressed?: boolean,
   ) => (
@@ -30,6 +32,7 @@ export function TitleBar(props: Props) {
       <span data-tauri-drag-region>{title}</span>
       {!locked && (
         <>
+          {key("Join the Discord", "discord", onDiscord)}
           {key(
             hidden ? "Show usernames" : "Hide usernames",
             hidden ? "hidden" : "eye",

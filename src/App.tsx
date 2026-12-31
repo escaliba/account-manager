@@ -29,6 +29,7 @@ import {
   follow,
   hideNames,
   join,
+  joinDiscord,
   listAccounts,
   loadGames,
   loadStatus,
@@ -680,6 +681,7 @@ export default function App() {
         groupsLocked={guard.locked && !guard.whole_app && guard.groups.length > 0}
         hidden={hidden}
         settingsOpen={view === "settings"}
+        onDiscord={() => void joinDiscord().catch(complain)}
         onLock={pressLock}
         onHide={() => setHide(hidden ? "" : "yes")}
         onSettings={() => {

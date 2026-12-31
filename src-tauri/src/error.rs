@@ -84,6 +84,8 @@ pub enum Error {
     Update(String),
     #[error("Can't open that folder: {0}")]
     Folder(windows::core::Error),
+    #[error("Couldn't open your browser: {0}")]
+    Browser(windows::core::Error),
     #[error("Window error: {0}")]
     Window(#[from] tauri::Error),
 }

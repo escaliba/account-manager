@@ -86,6 +86,11 @@ b {
   font-variant-numeric: tabular-nums;
 }
 
+.solid {
+  fill: currentColor;
+  stroke: none;
+}
+
 ::selection {
   background: color-mix(in srgb, var(--wash) 22%, transparent);
   color: var(--bright);

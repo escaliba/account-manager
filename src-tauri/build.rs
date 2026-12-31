@@ -43,6 +43,7 @@ const COMMANDS: &[&str] = &[
     "read_log",
     "copy_log",
     "open_folder",
+    "join_discord",
     "save_backup",
     "pick_backup",
     "restore_backup",

@@ -53,6 +53,7 @@
     "allow-read-log",
     "allow-copy-log",
     "allow-open-folder",
+    "allow-join-discord",
     "allow-save-backup",
     "allow-pick-backup",
     "allow-restore-backup",

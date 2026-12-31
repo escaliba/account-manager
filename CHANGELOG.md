@@ -1,3 +1,6 @@
+## 0.13.1 (2026-12-31)
+- A Discord button in the title bar
+
 ## 0.13.0 (2026-12-31)
 - Backup file with its own password, opens on any PC
 - Updates install by themselves, with a Releases tab

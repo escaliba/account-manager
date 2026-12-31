@@ -45,7 +45,7 @@ use tokio::time::sleep;
 use windows::Wdk::System::SystemServices::RtlGetVersion;
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
-use windows::core::{HSTRING, w};
+use windows::core::{HSTRING, h, w};
 
 use api::Api;
 use backup::{Picked, Restored};
@@ -596,6 +596,11 @@ fn open_folder<R: Runtime>(app: AppHandle<R>, folder: Folder) -> Result<()> {
 }
 
 #[tauri::command(async)]
+fn join_discord() -> Result<()> {
+    launch::open(h!("https://discord.gg/fnpNyCsG4u")).map_err(Error::Browser)
+}
+
+#[tauri::command(async)]
 fn save_backup<R: Runtime>(window: WebviewWindow<R>, password: String) -> Result<Option<usize>> {
     backup::save(&window, &password)
 }
@@ -806,6 +811,7 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         read_log,
         copy_log,
         open_folder,
+        join_discord,
         save_backup,
         pick_backup,
         restore_backup,
