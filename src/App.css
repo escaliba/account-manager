@@ -848,7 +848,7 @@ h3 {
   min-height: 30px;
 }
 
-.actions button {
+.actions > button {
   width: 72px;
   padding-inline: 0;
 }
@@ -1603,22 +1603,30 @@ footer > span.ready::before {
   background: var(--mark);
 }
 
+footer.slim {
+  height: 16px;
+  padding: 0;
+}
+
 footer.launching::after {
   bottom: 0;
   height: 2px;
   animation-duration: 1.4s;
 }
 
-footer .fresh {
+.fresh,
+.actions > .fresh {
+  width: auto;
   height: 18px;
   padding: 0;
   border: 0;
   background: none;
   color: var(--green);
   font-size: 13px;
+  box-shadow: none;
 }
 
-footer .fresh:is(:hover, :active):not(:disabled) {
+.fresh:is(:hover, :active):not(:disabled) {
   background: none;
   color: var(--bright);
 }
@@ -1635,6 +1643,14 @@ footer .fresh:is(:hover, :active):not(:disabled) {
 
 .clients {
   position: relative;
+}
+
+.actions > :is(.fresh, .clients) {
+  margin-left: 10px;
+}
+
+.actions > .launches {
+  font-size: 13px;
 }
 
 .count,

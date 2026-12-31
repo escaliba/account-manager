@@ -21,6 +21,7 @@ use zeroize::Zeroizing;
 use crate::error::{Error, Result};
 use crate::seal::{self, Key};
 
+// the key is stored under this name, another one would end PIN unlock
 const NAME: &str = "Account Manager";
 const LOOK_FOR_PROMPT: Duration = Duration::from_millis(150);
 

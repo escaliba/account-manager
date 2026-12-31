@@ -147,7 +147,7 @@ fn check_file() -> Option<PathBuf> {
 fn dialog<R: Runtime>(window: &WebviewWindow<R>) -> FileDialog {
     FileDialog::new()
         .set_parent(window)
-        .add_filter("Account Manager backup", &[KIND])
+        .add_filter("Escaliba Account Manager backup", &[KIND])
 }
 
 fn ask_where<R: Runtime>(window: &WebviewWindow<R>) -> Option<PathBuf> {

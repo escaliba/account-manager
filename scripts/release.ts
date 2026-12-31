@@ -59,7 +59,7 @@ const bundle = join(ROOT, "src-tauri/target/release/bundle");
 const built = join(bundle, "nsis", `${productName}_${version}_x64-setup.exe`);
 const out = join(bundle, "github");
 await sign(built);
-const name = `Account-Manager-${version}-setup.exe`;
+const name = `${productName.replaceAll(" ", "-")}-${version}-setup.exe`;
 mkdirSync(out, { recursive: true });
 copyFileSync(built, join(out, name));
 const latest = {

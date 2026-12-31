@@ -721,6 +721,45 @@ export default function App() {
       {notice?.text}
     </p>
   );
+  const launches = (
+    <span role="status" className="launches" title={launchText || undefined}>
+      {launchText}
+    </span>
+  );
+  const fresh = status?.update && (
+    <button
+      type="button"
+      className="fresh"
+      title="See what's new"
+      onClick={() => {
+        setToLock(null);
+        setToReleases((now) => now + 1);
+        setView("settings");
+      }}
+    >
+      {status.update} is ready
+    </button>
+  );
+  const opened = (
+    <Clients
+      clients={clients}
+      avatars={avatars}
+      labelOf={labelOf}
+      onArrange={() => void moveWindows("Arranged", arrangeWindows)}
+      onMinimize={() => void moveWindows("Minimized", minimizeWindows)}
+      onTerminate={(processIds) => void closeRoblox(processIds)}
+    />
+  );
+  const inRow = quiet !== "" && view === "accounts" && !importing;
+  const trouble = Boolean(status && ((status.multi && !status.ready) || status.api_problem));
+  const news =
+    clients.length > 0 ||
+    Boolean(launchText || status?.update || (view !== "accounts" && notice?.failed));
+  const slim = quiet !== "" && !trouble && (inRow || !news);
+  const statusMenuAt = (event: React.MouseEvent) => {
+    event.preventDefault();
+    setStatusMenu({ x: event.clientX, y: event.clientY });
+  };
   const empty = groups.length > 0 ? null : query ? "Nothing found" : "No accounts";
 
   return (
@@ -866,7 +905,7 @@ export default function App() {
                 onClose={closeImport}
               />
               {!importing && (
-                <div className="actions">
+                <div className="actions" onContextMenu={inRow ? statusMenuAt : undefined}>
                   <button
                     type="button"
                     disabled={busy === "login"}
@@ -883,7 +922,9 @@ export default function App() {
                   >
                     Import
                   </button>
-                  {message}
+                  {inRow && launchText && !notice?.failed ? launches : message}
+                  {inRow && !launchText && fresh}
+                  {inRow && clients.length > 0 && opened}
                 </div>
               )}
             </div>
@@ -1039,11 +1080,8 @@ export default function App() {
 
       {stage !== "locked" && (
         <footer
-          className={isLaunching ? "launching" : undefined}
-          onContextMenu={(event) => {
-            event.preventDefault();
-            setStatusMenu({ x: event.clientX, y: event.clientY });
-          }}
+          className={[isLaunching && "launching", slim && "slim"].filter(Boolean).join(" ")}
+          onContextMenu={statusMenuAt}
         >
           {(!quiet || (status?.multi && !status.ready)) && (
             <span className={status?.ready ? "ready" : undefined}>
@@ -1059,32 +1097,10 @@ export default function App() {
               {status.api_problem ?? `API ${status.api_port}`}
             </span>
           )}
-          {status?.update && (
-            <button
-              type="button"
-              className="fresh"
-              title="See what's new"
-              onClick={() => {
-                setToLock(null);
-                setToReleases((now) => now + 1);
-                setView("settings");
-              }}
-            >
-              {status.update} is ready
-            </button>
-          )}
+          {!inRow && fresh}
           {view !== "accounts" && notice?.failed && <span className="failed">{notice.text}</span>}
-          <span role="status" className="launches">
-            {launchText}
-          </span>
-          <Clients
-            clients={clients}
-            avatars={avatars}
-            labelOf={labelOf}
-            onArrange={() => void moveWindows("Arranged", arrangeWindows)}
-            onMinimize={() => void moveWindows("Minimized", minimizeWindows)}
-            onTerminate={(processIds) => void closeRoblox(processIds)}
-          />
+          {!inRow && launches}
+          {!inRow && (!quiet || clients.length > 0) && opened}
         </footer>
       )}
 

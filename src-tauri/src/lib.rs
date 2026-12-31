@@ -984,7 +984,7 @@ pub fn run() {
             let (settings, shape) = (prefs.settings(), prefs.window());
             let ground = prefs.looks().ground();
             journal::note(format!(
-                "Account Manager {}, Windows build {}, WebView2 {}",
+                "Escaliba Account Manager {}, Windows build {}, WebView2 {}",
                 app.package_info().version,
                 windows_build(),
                 tauri::webview_version().unwrap_or_default()
