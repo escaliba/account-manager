@@ -1,6 +1,12 @@
-import { type ReactNode, useEffect, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useState,
+} from "react";
 import {
   type Lock,
+  type Looks,
   type Settings,
   copyApiPassword,
   hasHello,
@@ -11,15 +17,29 @@ import {
 } from "./api";
 import { Icon } from "./Icon";
 import { PasswordForm } from "./PasswordForm";
+import { ThemesTab } from "./ThemesTab";
+import { useStored } from "./useStored";
 
 type Toggle = {
   [Key in keyof Settings]: Settings[Key] extends boolean ? Key : never;
 }[keyof Settings];
+const TABS = {
+  launching: "Launching",
+  api: "API",
+  security: "Security",
+  accounts: "Accounts",
+  themes: "Themes",
+};
+type Tab = keyof typeof TABS;
+const NAMES = Object.keys(TABS) as Tab[];
+
 type Amount = "delay" | "fps" | "api_port" | "auto_lock_after";
 
 interface Props {
   problem: string | null;
   lock: Lock;
+  looks: Looks;
+  onLooks: (looks: Looks, typing?: boolean) => void;
   setsPassword: boolean;
   forGroup: string | null;
   hidden: boolean;
@@ -34,7 +54,11 @@ interface Props {
 
 export function SettingsView(props: Props) {
   const { problem, lock, setsPassword, forGroup, hidden, onError, onSaved, onClose } = props;
-  const { covered, onUnlock, onLockChanged, onPassword } = props;
+  const { covered, looks, onLooks, onUnlock, onLockChanged, onPassword } = props;
+  const [lastTab, setLastTab] = useStored("settings-tab");
+  const [tab, setTab] = useState<Tab>(
+    setsPassword ? "security" : (NAMES.find((it) => it === lastTab) ?? "launching"),
+  );
   const [settings, setSettings] = useState<Settings | null>(null);
   const [copied, setCopied] = useState(false);
   const [form, setForm] = useState<"set" | "change" | "remove" | null>(setsPassword ? "set" : null);
@@ -152,124 +176,163 @@ export function SettingsView(props: Props) {
     </div>
   );
 
+  const open = (next: Tab) => {
+    setTab(next);
+    setLastTab(next);
+    setForm(null);
+  };
+  const step = (event: ReactKeyboardEvent) => {
+    const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    const next = NAMES[(NAMES.indexOf(tab) + by + NAMES.length) % NAMES.length];
+    open(next);
+    document.getElementById(`tab-${next}`)?.focus();
+  };
+
   return (
     <main className="settings" inert={covered}>
-      <div>
-        <section>
-          <h2>Launching</h2>
-          {toggle("multi", "Multi accounts")}
-          {toggle("close_old", "Prevent duplicate instances")}
-          {toggle("rejoin", "Auto rejoin after a disconnect")}
-          {toggle(
-            "async_launch",
-            <>
-              Async launching
-              {!settings.async_launch && <i>seconds apart</i>}
-            </>,
-            false,
-            !settings.async_launch && number("delay", "Seconds between accounts"),
-          )}
-          {toggle("limit_fps", "FPS cap", false, number("fps", "FPS", !settings.limit_fps))}
-        </section>
-        <section>
-          <h2>Accounts</h2>
-          {toggle("name_windows", "Name windows after accounts")}
-          {toggle("save_passwords", "Save Roblox passwords on log in")}
-        </section>
+      <div className="tabs">
+        <div role="tablist" aria-orientation="vertical" onKeyDown={step}>
+          {NAMES.map((name) => (
+            <button
+              key={name}
+              id={`tab-${name}`}
+              type="button"
+              role="tab"
+              aria-selected={name === tab}
+              aria-controls="panel"
+              tabIndex={name === tab ? 0 : -1}
+              onClick={() => open(name)}
+            >
+              {TABS[name]}
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={onClose}>
+          Back
+        </button>
       </div>
-      <div className="tall">
-        <section>
-          <h2>Local API</h2>
-          {toggle(
-            "api",
-            <>
-              Web server<i>port</i>
-            </>,
-            false,
-            number("api_port", "Port"),
-          )}
-          <div className="row wide">
-            <label htmlFor="api_password">Password</label>
-            <span className="starred">
-              <input
-                key={settings.api_password}
-                id="api_password"
-                className={hidden ? "masked" : undefined}
-                defaultValue={settings.api_password}
-                spellCheck={false}
-                onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
-                onBlur={(event) => {
-                  const text = event.target.value.trim();
-                  if (text !== settings.api_password) void change({ api_password: text });
-                }}
+      <section id="panel" className="panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        <h2>{TABS[tab]}</h2>
+        {tab === "launching" && (
+          <>
+            {toggle("multi", "Multi accounts")}
+            {toggle("close_old", "Prevent duplicate instances")}
+            {toggle("rejoin", "Auto rejoin after a disconnect")}
+            {toggle(
+              "async_launch",
+              <>
+                Async launching
+                {!settings.async_launch && <i>seconds apart</i>}
+              </>,
+              false,
+              !settings.async_launch && number("delay", "Seconds between accounts"),
+            )}
+            {toggle("limit_fps", "FPS cap", false, number("fps", "FPS", !settings.limit_fps))}
+          </>
+        )}
+        {tab === "api" && (
+          <>
+            {toggle(
+              "api",
+              <>
+                Web server<i>port</i>
+              </>,
+              false,
+              number("api_port", "Port"),
+            )}
+            <div className="row wide">
+              <label htmlFor="api_password">Password</label>
+              <span className="starred">
+                <input
+                  key={settings.api_password}
+                  id="api_password"
+                  className={hidden ? "masked" : undefined}
+                  defaultValue={settings.api_password}
+                  spellCheck={false}
+                  onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+                  onBlur={(event) => {
+                    const text = event.target.value.trim();
+                    if (text !== settings.api_password) void change({ api_password: text });
+                  }}
+                />
+                <button
+                  type="button"
+                  className="bare"
+                  aria-label="Copy password"
+                  title="Copy"
+                  onClick={() => void copy()}
+                >
+                  <Icon name={copied ? "check" : "copy"} />
+                </button>
+              </span>
+            </div>
+            {toggle("api_accounts", "Can list accounts", !settings.api)}
+            {toggle("api_launch", "Can launch accounts", !settings.api)}
+            {toggle("api_edit", "Can edit descriptions", !settings.api)}
+            {problem && <p className="failed">{problem}</p>}
+          </>
+        )}
+        {tab === "security" && (
+          <>
+            {form ? (
+              <PasswordForm
+                key={form}
+                mode={form}
+                forGroup={forGroup}
+                onDone={saved}
+                onCancel={() => setForm(null)}
               />
-              <button
-                type="button"
-                className="bare"
-                aria-label="Copy password"
-                title="Copy"
-                onClick={() => void copy()}
-              >
-                <Icon name={copied ? "check" : "copy"} />
-              </button>
-            </span>
-          </div>
-          {toggle("api_accounts", "Can list accounts", !settings.api)}
-          {toggle("api_launch", "Can launch accounts", !settings.api)}
-          {toggle("api_edit", "Can edit descriptions", !settings.api)}
-          {problem && <p className="failed">{problem}</p>}
-        </section>
-        <section>
-          <h2>Security</h2>
-          {form ? (
-            <PasswordForm
-              key={form}
-              mode={form}
-              forGroup={forGroup}
-              onDone={saved}
-              onCancel={() => setForm(null)}
-            />
-          ) : (
-            <>
-              <div className="row wide">
-                <span>App password</span>
-                <span className="tools">
-                  {lock.has_password && (
-                    <button type="button" onClick={() => setForm("remove")}>
-                      Remove
+            ) : (
+              <>
+                <div className="row wide">
+                  <span>App password</span>
+                  <span className="tools">
+                    {lock.has_password && (
+                      <button type="button" onClick={() => setForm("remove")}>
+                        Remove
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setForm(lock.has_password ? "change" : "set")}
+                    >
+                      {lock.has_password ? "Change" : "Set"}
                     </button>
-                  )}
-                  <button type="button" onClick={() => setForm(lock.has_password ? "change" : "set")}>
-                    {lock.has_password ? "Change" : "Set"}
-                  </button>
-                </span>
-              </div>
-              {hasPin && lockSwitch("hello", "Unlock with Windows PIN", "pin", lock.hello)}
-              {lockSwitch("whole_app", "Ask for it on start", "start", lock.whole_app)}
-              {toggle(
-                "auto_lock",
-                <>
-                  Lock when unused<i>minutes</i>
-                </>,
-                !lock.has_password,
-                number(
-                  "auto_lock_after",
-                  "Minutes until it locks",
-                  !lock.has_password || !settings.auto_lock,
-                ),
-              )}
-              {lock.has_password && lock.groups.length === 0 && (
-                <p className="hint">
-                  Right-click a group to lock {lock.whole_app ? "it separately" : "only that one"}.
-                </p>
-              )}
-            </>
-          )}
-        </section>
-      </div>
-      <button type="button" className="back" onClick={onClose}>
-        Back
-      </button>
+                  </span>
+                </div>
+                {hasPin && lockSwitch("hello", "Unlock with Windows PIN", "pin", lock.hello)}
+                {lockSwitch("whole_app", "Ask for it on start", "start", lock.whole_app)}
+                {toggle(
+                  "auto_lock",
+                  <>
+                    Lock when unused<i>minutes</i>
+                  </>,
+                  !lock.has_password,
+                  number(
+                    "auto_lock_after",
+                    "Minutes until it locks",
+                    !lock.has_password || !settings.auto_lock,
+                  ),
+                )}
+                {lock.has_password && lock.groups.length === 0 && (
+                  <p className="hint">
+                    Right-click a group to lock {lock.whole_app ? "it separately" : "only that one"}.
+                  </p>
+                )}
+              </>
+            )}
+          </>
+        )}
+        {tab === "accounts" && (
+          <>
+            {toggle("name_windows", "Name windows after accounts")}
+            {toggle("save_passwords", "Save Roblox passwords on log in")}
+          </>
+        )}
+        {tab === "themes" && <ThemesTab looks={looks} onLooks={onLooks} />}
+      </section>
     </main>
   );
 }

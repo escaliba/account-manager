@@ -30,10 +30,10 @@ export function Details(props: Props) {
   return (
     <section className="details">
       <h2>
-        {none && "No account picked"}
-        {only && nameOf(only)}
-        {only && doing && <span>{doing}</span>}
-        {accounts.length > 1 && `${accounts.length} accounts`}
+        <span>
+          {none ? "No account picked" : only ? nameOf(only) : `${accounts.length} accounts`}
+        </span>
+        {only && doing && <span className="doing">{doing}</span>}
       </h2>
       <NotesFields key={only?.user_id ?? 0} account={only} onEdit={onEdit}>
         <GroupField

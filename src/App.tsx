@@ -1,4 +1,12 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AccountList, describe } from "./AccountList";
 import {
@@ -11,6 +19,7 @@ import {
   type Layout,
   type Listing,
   type Lock,
+  type Looks,
   type Progress,
   type Status,
   addByLogin,
@@ -36,6 +45,7 @@ import {
   removeAccounts,
   removeFavorite,
   renameFavorite,
+  saveLooks,
   setLayout as saveLayout,
   start,
   stopLaunches,
@@ -59,6 +69,7 @@ import {
 } from "./Menu";
 import { ServersView } from "./ServersView";
 import { SettingsView } from "./SettingsView";
+import { chosenOf, wear } from "./theme";
 import { TitleBar } from "./TitleBar";
 import { Unlock, UnlockDialog } from "./Unlock";
 import { useActivity } from "./useActivity";
@@ -70,6 +81,7 @@ const NOTICE_TIME = 4000;
 const PROBLEM_TIME = 12000;
 const LOOKUP_DELAY = 350;
 const CANCEL_DELAY = 400;
+const SAVE_DELAY = 400;
 const NO_LOCK: Lock = {
   has_password: false,
   app_locked: false,
@@ -79,6 +91,7 @@ const NO_LOCK: Lock = {
   hello: false,
 };
 const NO_LAYOUT: Layout = { order: [], folded: [] };
+const NO_LOOKS: Looks = { chosen: "", ground: "", own: [] };
 const OLD_FOLDED = "folded-groups";
 const SECRETS: Detail[] = ["password", "login", "cookie"];
 
@@ -101,6 +114,7 @@ export default function App() {
   const [stage, setStage] = useState<"starting" | "locked" | "open">("starting");
   const [guard, setGuard] = useState<Lock>(NO_LOCK);
   const [layout, setLayout] = useState<Layout>(NO_LAYOUT);
+  const [looks, setLooks] = useState<Looks>(NO_LOOKS);
   const [asksPin, setAsksPin] = useState(true);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [toLock, setToLock] = useState<{ group: string | null } | null>(null);
@@ -129,6 +143,7 @@ export default function App() {
   const [stoppable, setStoppable] = useState(false);
   const [busy, setBusy] = useState<"login" | "join" | "follow" | null>(null);
   const lastStatus = useRef("");
+  const looksTimer = useRef(0);
   const placeField = useRef<HTMLInputElement>(null);
   const userField = useRef<HTMLInputElement>(null);
 
@@ -170,6 +185,7 @@ export default function App() {
       show(saved);
       setAvatars(saved.avatars);
       setGames(saved.games);
+      setLooks(saved.looks);
       if (saved.problem) complain(saved.problem);
       if (saved.lock.app_locked) return;
       updateAvatars();
@@ -179,6 +195,20 @@ export default function App() {
       complain(error);
     }
   }, [show, complain, updateAvatars]);
+
+  const changeLooks = useCallback(
+    (next: Looks, typing = false) => {
+      setLooks(next);
+      clearTimeout(looksTimer.current);
+      const save = () =>
+        void saveLooks({ ...next, ground: chosenOf(next).window }).catch(complain);
+      if (typing) looksTimer.current = window.setTimeout(save, SAVE_DELAY);
+      else save();
+    },
+    [complain],
+  );
+
+  useLayoutEffect(() => wear(chosenOf(looks)), [looks]);
 
   const showGames = useCallback(async () => {
     try {
@@ -211,7 +241,7 @@ export default function App() {
     const open = (event: MouseEvent) => {
       event.preventDefault();
       const field = (event.target as Element).closest<TextField>(
-        "input:not([type='checkbox']):enabled, textarea:enabled",
+        "input:not([type='checkbox'], [type='color'], [type='range']):enabled, textarea:enabled",
       );
       if (field) setTextMenu({ at: { x: event.clientX, y: event.clientY }, field });
     };
@@ -496,6 +526,8 @@ export default function App() {
     });
   };
 
+  const allFolded = names.every((name) => layout.folded.includes(name));
+
   const shift = (group: string, by: -1 | 1) => {
     const to = names.indexOf(group) + by;
     if (to >= 0 && to < names.length) change({ order: moved(names, group, to) });
@@ -656,6 +688,8 @@ export default function App() {
           key={toLock ? "password" : "all"}
           problem={status?.api_problem ?? null}
           lock={guard}
+          looks={looks}
+          onLooks={changeLooks}
           setsPassword={toLock !== null}
           forGroup={toLock?.group ?? null}
           hidden={hidden}
@@ -771,133 +805,135 @@ export default function App() {
           )}
 
           <div className="side">
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                launch(chosen.map((account) => account.user_id));
-              }}
-            >
-              <h2>{info ? info.name : "Place"}</h2>
-              <div className="tools">
-                <span className="starred">
-                  <input
-                    ref={placeField}
-                    className={missing === "place" ? "missing" : undefined}
-                    value={place}
-                    placeholder="Place ID or server link"
-                    aria-label="Place ID or server link"
-                    spellCheck={false}
-                    onChange={(event) => {
-                      setPlace(event.target.value);
-                      setMissing(null);
-                      setView((now) => (now === "servers" ? "accounts" : now));
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="bare star"
-                    aria-label="Favorite this game"
-                    aria-pressed={starred}
-                    title={starred ? "Unfavorite" : "Favorite"}
-                    disabled={!place.trim()}
-                    onClick={() => void star(placeKey, !starred)}
-                  >
-                    <Icon name="star" />
-                  </button>
-                </span>
-                <button
-                  type="button"
-                  aria-expanded={view === "games"}
-                  onClick={() => {
-                    setView((now) => (now === "games" ? "accounts" : "games"));
-                    void showGames();
-                  }}
-                >
-                  Games
-                </button>
-              </div>
-              <div className="tools">
-                <span className="starred">
-                  <input
-                    value={serverLink || shuffling ? "" : job}
-                    placeholder={
-                      serverLink ? "Private server" : shuffling ? "Random server" : "Job ID"
-                    }
-                    aria-label="Job ID"
-                    spellCheck={false}
-                    disabled={serverLink || shuffling}
-                    onChange={(event) => setJob(event.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="bare shuffle"
-                    aria-label="Random server"
-                    aria-pressed={shuffling}
-                    title={shuffling ? "Random server on" : "Random server for each account"}
-                    disabled={serverLink}
-                    onClick={() => setShuffle(shuffling ? "" : "yes")}
-                  >
-                    <Icon name="shuffle" />
-                  </button>
-                </span>
-                <button
-                  type="button"
-                  aria-expanded={view === "servers"}
-                  disabled={serverLink || !place.trim()}
-                  onClick={() => setView((now) => (now === "servers" ? "accounts" : "servers"))}
-                >
-                  Servers
-                </button>
-              </div>
-              {taken && (
-                <div className="taken">
-                  <p role="alert">{question(taken.busy)}</p>
-                  <div className="keys">
-                    <button type="button" onClick={() => setTaken(null)}>
-                      Don't join
-                    </button>
-                    <button type="button" className="final" onClick={taken.force}>
-                      Join anyway
-                    </button>
-                  </div>
-                </div>
-              )}
-              {(!taken || stoppable) && (
+            <section className="play">
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  launch(chosen.map((account) => account.user_id));
+                }}
+              >
+                <h2>{info ? info.name : "Place"}</h2>
                 <div className="tools">
-                  {!taken && (
-                    <button type="submit" className="main" disabled={busy === "join"}>
-                      {chosen.length > 1 ? `Join with ${chosen.length}` : "Join"}
-                    </button>
-                  )}
-                  {stoppable && (
+                  <span className="starred">
+                    <input
+                      ref={placeField}
+                      className={missing === "place" ? "missing" : undefined}
+                      value={place}
+                      placeholder="Place ID or server link"
+                      aria-label="Place ID or server link"
+                      spellCheck={false}
+                      onChange={(event) => {
+                        setPlace(event.target.value);
+                        setMissing(null);
+                        setView((now) => (now === "servers" ? "accounts" : now));
+                      }}
+                    />
                     <button
                       type="button"
-                      title="Cancel the accounts that haven't launched yet"
-                      onClick={() => void stopLaunches()}
+                      className="bare star"
+                      aria-label="Favorite this game"
+                      aria-pressed={starred}
+                      title={starred ? "Unfavorite" : "Favorite"}
+                      disabled={!place.trim()}
+                      onClick={() => void star(placeKey, !starred)}
                     >
-                      Cancel
+                      <Icon name="star" />
                     </button>
-                  )}
+                  </span>
+                  <button
+                    type="button"
+                    aria-expanded={view === "games"}
+                    onClick={() => {
+                      setView((now) => (now === "games" ? "accounts" : "games"));
+                      void showGames();
+                    }}
+                  >
+                    Games
+                  </button>
                 </div>
-              )}
-            </form>
-            <form className="tools" onSubmit={submitFollow}>
-              <input
-                ref={userField}
-                className={missing === "username" ? "missing" : undefined}
-                value={username}
-                placeholder="Username"
-                aria-label="Username to follow"
-                spellCheck={false}
-                onChange={(event) => {
-                  setUsername(event.target.value);
-                  setMissing(null);
-                }}
-              />
-              <button type="submit" disabled={busy === "follow"}>
-                Follow
-              </button>
-            </form>
+                <div className="tools">
+                  <span className="starred">
+                    <input
+                      value={serverLink || shuffling ? "" : job}
+                      placeholder={
+                        serverLink ? "Private server" : shuffling ? "Random server" : "Job ID"
+                      }
+                      aria-label="Job ID"
+                      spellCheck={false}
+                      disabled={serverLink || shuffling}
+                      onChange={(event) => setJob(event.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="bare shuffle"
+                      aria-label="Random server"
+                      aria-pressed={shuffling}
+                      title={shuffling ? "Random server on" : "Random server for each account"}
+                      disabled={serverLink}
+                      onClick={() => setShuffle(shuffling ? "" : "yes")}
+                    >
+                      <Icon name="shuffle" />
+                    </button>
+                  </span>
+                  <button
+                    type="button"
+                    aria-expanded={view === "servers"}
+                    disabled={serverLink || !place.trim()}
+                    onClick={() => setView((now) => (now === "servers" ? "accounts" : "servers"))}
+                  >
+                    Servers
+                  </button>
+                </div>
+                {taken && (
+                  <div className="taken">
+                    <p role="alert">{question(taken.busy)}</p>
+                    <div className="keys">
+                      <button type="button" onClick={() => setTaken(null)}>
+                        Don't join
+                      </button>
+                      <button type="button" className="final" onClick={taken.force}>
+                        Join anyway
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {(!taken || stoppable) && (
+                  <div className="tools">
+                    {!taken && (
+                      <button type="submit" className="main" disabled={busy === "join"}>
+                        {chosen.length > 1 ? `Join with ${chosen.length}` : "Join"}
+                      </button>
+                    )}
+                    {stoppable && (
+                      <button
+                        type="button"
+                        title="Cancel the accounts that haven't launched yet"
+                        onClick={() => void stopLaunches()}
+                      >
+                        Cancel
+                      </button>
+                    )}
+                  </div>
+                )}
+              </form>
+              <form className="tools" onSubmit={submitFollow}>
+                <input
+                  ref={userField}
+                  className={missing === "username" ? "missing" : undefined}
+                  value={username}
+                  placeholder="Username"
+                  aria-label="Username to follow"
+                  spellCheck={false}
+                  onChange={(event) => {
+                    setUsername(event.target.value);
+                    setMissing(null);
+                  }}
+                />
+                <button type="submit" disabled={busy === "follow"}>
+                  Follow
+                </button>
+              </form>
+            </section>
             <Details
               accounts={picked}
               doing={picked.length === 1 ? describe(live[picked[0].user_id]) : null}
@@ -962,6 +998,8 @@ export default function App() {
           lock={groupMenu.group.lock}
           first={names[0] === groupMenu.group.name}
           last={names[names.length - 1] === groupMenu.group.name}
+          folded={allFolded}
+          onFoldAll={() => change({ folded: allFolded ? [] : names })}
           onShift={(by) => shift(groupMenu.group.name, by)}
           onLock={() => void lockThis(groupMenu.group.name)}
           onUnlock={() => open(null)}

@@ -290,6 +290,8 @@ interface GroupMenuProps {
   lock: "none" | "open" | "shut";
   first: boolean;
   last: boolean;
+  folded: boolean;
+  onFoldAll: () => void;
   onShift: (by: -1 | 1) => void;
   onLock: () => void;
   onUnlock: () => void;
@@ -298,7 +300,8 @@ interface GroupMenuProps {
 }
 
 export function GroupMenu(props: GroupMenuProps) {
-  const { at, lock, first, last, onShift, onLock, onUnlock, onRelease, onClose } = props;
+  const { at, lock, first, last, folded, onFoldAll, onShift } = props;
+  const { onLock, onUnlock, onRelease, onClose } = props;
   const item = (label: string, act: () => void, disabled = false) => (
     <button
       type="button"
@@ -322,6 +325,8 @@ export function GroupMenu(props: GroupMenuProps) {
           <hr />
           {item("Move up", () => onShift(-1), first)}
           {item("Move down", () => onShift(1), last)}
+          <hr />
+          {item(folded ? "Expand all" : "Collapse all", onFoldAll)}
         </>
       )}
     </Menu>

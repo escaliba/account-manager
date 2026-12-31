@@ -64,6 +64,10 @@ pub enum Error {
     LoginOpen,
     #[error("{0}")]
     BadSetting(&'static str),
+    #[error("No theme on the clipboard")]
+    NoTheme,
+    #[error("That theme has a value that can't be used")]
+    BadTheme,
     #[error("Can't read saved data: {0}")]
     StoreUnreadable(String),
     #[error("Can't save: {0}")]

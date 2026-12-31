@@ -55,11 +55,35 @@ export interface Start extends Listing {
   problem: string | null;
   avatars: Avatars;
   games: Games;
+  looks: Looks;
 }
 
 export interface Report {
   added: Account[];
   failed: { line: number; reason: string }[];
+}
+
+export interface Theme {
+  id: string;
+  name: string;
+  window: string;
+  list: string;
+  fields: string;
+  buttons: string;
+  text: string;
+  dim: string;
+  lines: string;
+  accent: string;
+  radius: number;
+  classic: boolean;
+  boxed: boolean;
+  font: string;
+}
+
+export interface Looks {
+  chosen: string;
+  ground: string;
+  own: Theme[];
 }
 
 export interface Status {
@@ -176,6 +200,10 @@ export const readClipboard = () => invoke<string | null>("read_clipboard");
 export const loadStatus = () => invoke<Status>("status");
 export const loadSettings = () => invoke<Settings>("settings");
 export const saveSettings = (settings: Settings) => invoke<Settings>("save_settings", { settings });
+
+export const saveLooks = (looks: Looks) => invoke<void>("save_looks", { looks });
+export const copyTheme = (theme: Theme) => invoke<void>("copy_theme", { theme });
+export const pasteTheme = () => invoke<Theme>("paste_theme");
 
 export const loadGames = () => invoke<Games>("games");
 export const refreshGames = () => invoke<Games>("refresh_games");

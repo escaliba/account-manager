@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::shape::Shape;
 use crate::target::{Destination, Target, parse_place};
+use crate::theme::Looks;
 use crate::vault::Vault;
 
 const MOST_RECENT: usize = 10;
@@ -134,6 +135,7 @@ pub struct Saved {
     pub favorites: Vec<Game>,
     pub recent: Vec<Game>,
     pub window: Option<Shape>,
+    pub looks: Looks,
 }
 
 impl Saved {
@@ -190,6 +192,14 @@ impl Prefs {
             return Ok(());
         }
         self.0.edit(|saved| saved.window = Some(shape))
+    }
+
+    pub fn looks(&self) -> Looks {
+        self.0.look(|saved| saved.looks.clone()).unwrap_or_default()
+    }
+
+    pub fn save_looks(&self, looks: Looks) -> Result<()> {
+        self.0.edit(|saved| saved.looks = looks)
     }
 
     pub fn add_favorite(&self, text: &str) -> Result<()> {

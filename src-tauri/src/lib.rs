@@ -25,6 +25,7 @@ mod shape;
 mod signin;
 mod store;
 mod target;
+mod theme;
 mod titles;
 mod vault;
 mod watch;
@@ -36,7 +37,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn;
-use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime, State, WindowEvent};
+use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime, State, WebviewWindow, WindowEvent};
 use tokio::time::sleep;
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
 use windows::core::{HSTRING, w};
@@ -53,6 +54,7 @@ use shape::Resizes;
 use signin::SignInFiles;
 use store::{Account, LockView, Store};
 use target::{Destination, Target};
+use theme::{Looks, Theme};
 use watch::{Busy, Live, Watch};
 
 #[global_allocator]
@@ -132,6 +134,7 @@ struct Start {
     listing: Listing,
     avatars: HashMap<u64, String>,
     games: Games,
+    looks: Looks,
 }
 
 #[derive(Serialize)]
@@ -201,6 +204,7 @@ fn start(store: State<'_, Store>, prefs: State<'_, Prefs>, pictures: State<'_, P
     };
     Start {
         avatars: avatars(&store, &pictures),
+        looks: prefs.looks(),
         problem,
         listing: listing.unwrap_or_else(|_| Listing {
             accounts: Vec::new(),
@@ -538,6 +542,29 @@ async fn save_settings<R: Runtime>(app: AppHandle<R>, settings: Settings) -> Res
     Ok(settings)
 }
 
+#[tauri::command(async)]
+fn save_looks<R: Runtime>(
+    window: WebviewWindow<R>,
+    prefs: State<'_, Prefs>,
+    looks: Looks,
+) -> Result<()> {
+    let looks = looks.checked()?;
+    let ground = looks.ground();
+    prefs.save_looks(looks)?;
+    let _ = window.set_background_color(ground);
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn copy_theme(theme: Theme) -> Result<()> {
+    clipboard::copy(&theme.write()?, false).map_err(Error::Clipboard)
+}
+
+#[tauri::command(async)]
+fn paste_theme() -> Result<Theme> {
+    Theme::read(&clipboard::read().unwrap_or_default())
+}
+
 fn view(games: &[Game], icons: &HashMap<u64, String>) -> Vec<GameView> {
     games
         .iter()
@@ -673,6 +700,9 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         status,
         settings,
         save_settings,
+        save_looks,
+        copy_theme,
+        paste_theme,
         games,
         refresh_games,
         add_favorite,
@@ -714,6 +744,7 @@ pub fn run() {
             let _ = std::fs::remove_dir_all(browser::folder(&handle)?);
             let prefs = Prefs::open(folder.join("settings.dat"));
             let (settings, shape) = (prefs.settings(), prefs.window());
+            let ground = prefs.looks().ground();
             let locks = Locks::new();
             locks.set(settings.multi);
             app.manage(locks);
@@ -730,6 +761,9 @@ pub fn run() {
             spawn(worker);
             spawn(watch::run(handle.clone()));
             if let Some(window) = app.get_webview_window("main") {
+                if ground.is_some() {
+                    let _ = window.set_background_color(ground);
+                }
                 if let Some(shape) = shape {
                     let _ = shape::restore(&window, shape);
                 }
