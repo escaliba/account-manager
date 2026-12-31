@@ -36,6 +36,7 @@ import {
   loadStatus,
   lock as lockUp,
   lockGroup,
+  minimizeWindows,
   moveAccounts,
   onAccountsChanged,
   onLaunch,
@@ -498,6 +499,15 @@ export default function App() {
   const clientsOf = (userIds: number[]) =>
     clients.filter((it) => it.user_id !== null && userIds.includes(it.user_id));
   const running = clientsOf(picked.map((account) => account.user_id));
+  const moveWindows = async (done: string, move: () => Promise<number>) => {
+    try {
+      const count = await move();
+      say(`${done} ${count} ${count === 1 ? "window" : "windows"}`);
+    } catch (error) {
+      complain(error);
+    }
+  };
+
   const closeRoblox = async (processIds: number[]) => {
     const [first] = clients.filter((it) => processIds.includes(it.process_id));
     try {
@@ -1006,9 +1016,8 @@ export default function App() {
             clients={clients}
             avatars={avatars}
             labelOf={labelOf}
-            onArrange={() =>
-              void arrangeWindows().then((count) => say(`Arranged ${count} windows`), complain)
-            }
+            onArrange={() => void moveWindows("Arranged", arrangeWindows)}
+            onMinimize={() => void moveWindows("Minimized", minimizeWindows)}
             onTerminate={(processIds) => void closeRoblox(processIds)}
           />
         </footer>

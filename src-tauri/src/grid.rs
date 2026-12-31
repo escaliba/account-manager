@@ -1,17 +1,24 @@
+use std::thread::sleep;
+use std::time::Duration;
+
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowPlacement, GetWindowRect, IsHungAppWindow, IsIconic, IsZoomed, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_NOOWNERZORDER, SetWindowPlacement, SetWindowPos, WINDOWPLACEMENT,
+    GetWindowPlacement, GetWindowRect, IsHungAppWindow, IsIconic, IsZoomed, SW_SHOWMINNOACTIVE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOZORDER,
+    SetWindowPlacement, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT,
 };
 
 use crate::instance::Client;
 use crate::titles;
 
 const ROUNDS: usize = 3;
+// Roblox makes this as big as it needs, but it never ends up with nothing to draw
+const SMALLEST: (i32, i32) = (320, 240);
+const TIME_TO_SHRINK: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Area {
@@ -84,16 +91,7 @@ pub fn arrange(clients: &[Client], app: HWND) -> usize {
     let Some(screen) = screen_of(app) else {
         return 0;
     };
-    let all = titles::windows();
-    let windows: Vec<HWND> = clients
-        .iter()
-        .filter_map(|client| {
-            let own = all.iter().filter(|(_, id)| *id == client.process_id);
-            own.map(|(window, _)| *window)
-                .max_by_key(|it| size_of_normal(*it))
-        })
-        .filter(|window| !unsafe { IsHungAppWindow(*window) }.as_bool())
-        .collect();
+    let windows = main_windows(clients);
     let grid = Grid::new(screen, windows.len());
     windows.iter().for_each(|window| restore(*window));
     // a window can change its size again after the move, on a screen with other scaling
@@ -103,6 +101,35 @@ pub fn arrange(clients: &[Client], app: HWND) -> usize {
         }
     }
     windows.len()
+}
+
+pub fn minimize(clients: &[Client]) -> usize {
+    let windows = main_windows(clients);
+    let (width, height) = SMALLEST;
+    for window in &windows {
+        restore(*window);
+        let how = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+        let _ = unsafe { SetWindowPos(*window, None, 0, 0, width, height, how) };
+    }
+    // a game that's minimized right away would keep its picture at the old size
+    sleep(TIME_TO_SHRINK);
+    for window in &windows {
+        let _ = unsafe { ShowWindowAsync(*window, SW_SHOWMINNOACTIVE) };
+    }
+    windows.len()
+}
+
+fn main_windows(clients: &[Client]) -> Vec<HWND> {
+    let all = titles::windows();
+    clients
+        .iter()
+        .filter_map(|client| {
+            let own = all.iter().filter(|(_, id)| *id == client.process_id);
+            own.map(|(window, _)| *window)
+                .max_by_key(|it| size_of_normal(*it))
+        })
+        .filter(|window| !unsafe { IsHungAppWindow(*window) }.as_bool())
+        .collect()
 }
 
 fn place(window: HWND, grid: &Grid, index: usize, is_first: bool, app: HWND) {

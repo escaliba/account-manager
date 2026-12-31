@@ -396,6 +396,14 @@ fn arrange_windows<R: Runtime>(window: WebviewWindow<R>, watch: State<'_, Watch>
 }
 
 #[tauri::command(async)]
+fn minimize_windows(watch: State<'_, Watch>) -> Result<usize> {
+    match grid::minimize(&watch.open()) {
+        0 => Err(Error::NoWindows),
+        count => Ok(count),
+    }
+}
+
+#[tauri::command(async)]
 fn copy_api_password(prefs: State<'_, Prefs>) -> Result<()> {
     clipboard::copy(&prefs.get()?.settings.api_password, true).map_err(Error::Clipboard)
 }
@@ -795,6 +803,7 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         copy_from_accounts,
         terminate,
         arrange_windows,
+        minimize_windows,
         copy_api_password,
         read_clipboard,
         edit_account,

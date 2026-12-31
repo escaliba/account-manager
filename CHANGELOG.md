@@ -1,3 +1,6 @@
+## 0.14.1 (2026-12-31)
+- The open list can shrink and minimize all Roblox windows, Arrange brings them back
+
 ## 0.14.0 (2026-12-31)
 - The open list can arrange all Roblox windows side by side
 - The Discord button is on the right

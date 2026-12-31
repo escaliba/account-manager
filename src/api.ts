@@ -211,6 +211,7 @@ export const hideNames = (hidden: boolean) => invoke<void>("hide_names", { hidde
 export const terminate = (processIds: number[]) =>
   invoke<number>("terminate", { processIds });
 export const arrangeWindows = () => invoke<number>("arrange_windows");
+export const minimizeWindows = () => invoke<number>("minimize_windows");
 export const stopLaunches = () => invoke<void>("stop_launches");
 export const openBrowser = (userIds: number[]) => invoke<void>("open_browser", { userIds });
 

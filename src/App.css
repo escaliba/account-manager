@@ -1714,14 +1714,16 @@ footer .fresh:is(:hover, :active):not(:disabled) {
   color: var(--red-text);
 }
 
-.all {
-  display: flex;
+.both {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
+  margin-bottom: 6px;
 }
 
 .hold {
   position: relative;
-  flex: 1;
+  width: 100%;
   overflow: hidden;
 }
 
