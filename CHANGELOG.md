@@ -1,3 +1,6 @@
+## 0.15.1 (2026-12-31)
+- New key for updates. Coming from an older version, run this setup once yourself
+
 ## 0.15.0 (2026-12-31)
 - Import has a From RAM button, for Roblox Account Manager, its forks, MultiAlt and Roblox Vault
 - It brings over groups, aliases, descriptions and saved passwords too

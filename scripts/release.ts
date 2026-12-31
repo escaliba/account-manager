@@ -1,5 +1,5 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
 
@@ -28,6 +28,21 @@ await $`git fetch -q origin main`;
 const commit = (await $`git rev-parse HEAD`.text()).trim();
 if (commit !== (await $`git rev-parse origin/main`.text()).trim()) stop("Push first");
 
+const ask = `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+(Get-Credential -UserName 'Update key' -Message 'Password of the update key').GetNetworkCredential().Password`;
+const password = (await $`powershell -NoProfile -Command ${ask}`.text()).replace(/\r?\n$/, "");
+if (!password) stop("The update key needs its password");
+// apart from the build, so none of the packages used there can read the key
+const sign = (file: string) =>
+  $`bun run tauri signer sign --app-version ${version} ${file}`.quiet().env({
+    ...process.env,
+    TAURI_SIGNING_PRIVATE_KEY_PATH: KEY,
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: password,
+  });
+const sample = join(tmpdir(), "account-manager-sample");
+writeFileSync(sample, version);
+await sign(sample).catch(() => stop("Wrong password"));
+
 const unsigned = JSON.stringify({ bundle: { createUpdaterArtifacts: false } });
 await $`bun run tauri build --bundles nsis --config ${unsigned}`.env({
   ...process.env,
@@ -38,12 +53,7 @@ await $`bun run tauri build --bundles nsis --config ${unsigned}`.env({
 const bundle = join(ROOT, "src-tauri/target/release/bundle");
 const built = join(bundle, "nsis", `${productName}_${version}_x64-setup.exe`);
 const out = join(bundle, "github");
-// apart from the build, so none of the packages used there can read the key
-await $`bun run tauri signer sign --app-version ${version} ${built}`.env({
-  ...process.env,
-  TAURI_SIGNING_PRIVATE_KEY_PATH: KEY,
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "",
-});
+await sign(built);
 const name = `Account-Manager-${version}-setup.exe`;
 mkdirSync(out, { recursive: true });
 copyFileSync(built, join(out, name));
