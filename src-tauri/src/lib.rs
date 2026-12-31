@@ -632,7 +632,7 @@ fn open_folder<R: Runtime>(app: AppHandle<R>, folder: Folder) -> Result<()> {
 
 #[tauri::command(async)]
 fn join_discord() -> Result<()> {
-    launch::open(h!("https://discord.gg/fnpNyCsG4u")).map_err(Error::Browser)
+    launch::open(h!("https://escaliba.net/discord")).map_err(Error::Browser)
 }
 
 #[tauri::command(async)]

@@ -2,7 +2,7 @@
 
 Roblox account manager for Windows, in Rust, Tauri and React.
 
-Get the setup from [Releases](https://github.com/escaliba/account-manager/releases). It keeps itself up to date, which you can switch off. Questions and ideas go in the [Discord](https://discord.gg/fnpNyCsG4u).
+Get the setup from [Releases](https://github.com/escaliba/account-manager/releases). It keeps itself up to date, which you can switch off. Questions and ideas go in the [Discord](https://escaliba.net/discord).
 
 Coming from Roblox Account Manager or a fork? Press Import, From RAM, and pick its `AccountData.json`.
 
