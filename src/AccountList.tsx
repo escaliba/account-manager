@@ -1,10 +1,9 @@
 import { type KeyboardEvent, type MouseEvent, useRef, useState } from "react";
 import type { Account, Avatars, Live, Progress } from "./api";
-import type { Group } from "./arrange";
+import { type Group, moved } from "./arrange";
 import { Icon } from "./Icon";
 import type { Point } from "./Menu";
 import { Unlock } from "./Unlock";
-import { useStored } from "./useStored";
 
 const STATES: Record<Progress["state"], string> = {
   waiting: "Waiting",
@@ -43,6 +42,11 @@ interface Props {
   nameOf: (account: Account) => string;
   empty: string | null;
   asking: string | null;
+  pin: boolean;
+  names: string[];
+  folded: string[];
+  onOrder: (names: string[]) => void;
+  onFold: (folded: string[]) => void;
   onAsk: (group: string | null) => void;
   onUnlocked: () => Promise<void>;
   onGroupMenu: (at: Point, group: Group) => void;
@@ -60,20 +64,21 @@ interface Drop {
 export function AccountList(props: Props) {
   const { live, groups, avatars, progress, selected, searching, hidden, nameOf, empty } = props;
   const { asking, onAsk, onUnlocked, onGroupMenu, onSelect, onLaunch, onMove, onMenu } = props;
-  const [folded, setFolded] = useStored("folded-groups", "[]");
+  const { pin, names, folded, onOrder, onFold } = props;
   const [drop, setDrop] = useState<Drop | null>(null);
+  const [carried, setCarried] = useState<string | null>(null);
+  const [spot, setSpot] = useState<number | null>(null);
   const dragged = useRef<number[]>([]);
   const anchor = useRef<number | null>(null);
 
-  const closed = new Set<string>(searching ? [] : (JSON.parse(folded) as string[]));
+  const closed = new Set<string>(searching ? [] : folded);
   const visible = groups
     .filter((group) => !closed.has(group.name))
     .flatMap((group) => group.accounts.map((account) => account.user_id));
 
   const fold = (name: string) => {
-    if (closed.has(name)) closed.delete(name);
-    else closed.add(name);
-    setFolded(JSON.stringify([...closed]));
+    if (searching) return;
+    onFold(closed.has(name) ? folded.filter((it) => it !== name) : [...folded, name]);
   };
 
   const range = (to: number) => {
@@ -128,6 +133,45 @@ export function AccountList(props: Props) {
       setDrop(null);
     },
   });
+
+  const letGo = () => {
+    setCarried(null);
+    setSpot(null);
+  };
+
+  const order = {
+    onDragOver: (event: React.DragEvent) => {
+      if (carried === null) return;
+      event.preventDefault();
+      const boxes = [...event.currentTarget.children].map((it) => it.getBoundingClientRect());
+      const next = boxes.filter((box) => event.clientY > box.top + box.height / 2).length;
+      const from = names.indexOf(carried);
+      setSpot(next === from || next === from + 1 ? null : next);
+    },
+    onDrop: () => {
+      if (carried !== null && spot !== null) {
+        const to = spot > names.indexOf(carried) ? spot - 1 : spot;
+        onOrder(moved(names, carried, to));
+      }
+      letGo();
+    },
+  };
+
+  const handle = (group: string) => ({
+    draggable: names.length > 1 && !searching,
+    onDragStart: (event: React.DragEvent) => {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", group);
+      // folding the list right here would end the drag
+      setTimeout(() => setCarried(group));
+    },
+    onDragEnd: () => setTimeout(letGo),
+  });
+
+  const looks = (group: string, index: number) => {
+    const side = spot === index ? "above" : spot === index + 1 && spot === names.length && "below";
+    return ["group", carried === group && "carried", side].filter(Boolean).join(" ");
+  };
 
   const row = (account: Account) => {
     const id = account.user_id;
@@ -194,15 +238,23 @@ export function AccountList(props: Props) {
     );
   };
   return (
-    <ul role="listbox" aria-label="Accounts" aria-multiselectable tabIndex={0} onKeyDown={press}>
-      {groups.map((group) => (
-        <li key={group.name} role="presentation" className="group">
+    <ul
+      role="listbox"
+      aria-label="Accounts"
+      aria-multiselectable
+      tabIndex={0}
+      onKeyDown={press}
+      {...order}
+    >
+      {groups.map((group, index) => (
+        <li key={group.name} role="presentation" className={looks(group.name, index)}>
           {group.lock === "shut" ? (
             <button
               type="button"
               className="heading shut"
               aria-expanded={asking === group.name}
               title="Locked"
+              {...handle(group.name)}
               onClick={() => onAsk(asking === group.name ? null : group.name)}
               onContextMenu={(event) =>
                 onGroupMenu({ x: event.clientX, y: event.clientY }, group)
@@ -224,6 +276,7 @@ export function AccountList(props: Props) {
                 onContextMenu={(event) =>
                   onGroupMenu({ x: event.clientX, y: event.clientY }, group)
                 }
+                {...handle(group.name)}
                 {...target(group.name, null)}
               >
                 <Icon name="chevron" />
@@ -235,10 +288,15 @@ export function AccountList(props: Props) {
               </button>
             )
           )}
-          {asking === group.name && (
-            <Unlock className="unlock" onUnlocked={onUnlocked} onCancel={() => onAsk(null)} />
+          {asking === group.name && carried === null && (
+            <Unlock
+              pin={pin}
+              askPin
+              onUnlocked={onUnlocked}
+              onCancel={() => onAsk(null)}
+            />
           )}
-          {group.lock !== "shut" && !closed.has(group.name) && (
+          {group.lock !== "shut" && !closed.has(group.name) && carried === null && (
             <ul role="group">{group.accounts.map(row)}</ul>
           )}
         </li>

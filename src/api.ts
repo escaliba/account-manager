@@ -31,11 +31,18 @@ export interface Lock {
   locked: boolean;
   whole_app: boolean;
   groups: { name: string; count: number }[];
+  hello: boolean;
+}
+
+export interface Layout {
+  order: string[];
+  folded: string[];
 }
 
 export interface Listing {
   accounts: Account[];
   lock: Lock;
+  layout: Layout;
 }
 
 export interface Start extends Listing {
@@ -111,6 +118,10 @@ export type Detail = "username" | "password" | "login" | "cookie" | "user_id" | 
 export const start = () => invoke<Start>("start");
 export const unlock = (password: string) => invoke<void>("unlock", { password });
 export const lock = () => invoke<void>("lock");
+export const hasHello = () => invoke<boolean>("has_hello");
+export const useHello = (wanted: boolean) => invoke<boolean>("use_hello", { wanted });
+export const unlockWithHello = () => invoke<boolean>("unlock_with_hello");
+export const setLayout = (layout: Layout) => invoke<void>("set_layout", { layout });
 export const inUse = () => invoke<void>("in_use");
 export const lockGroup = (group: string, wanted: boolean) =>
   invoke<void>("lock_group", { group, wanted });

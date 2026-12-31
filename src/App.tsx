@@ -8,6 +8,7 @@ import {
   type Detail,
   type Game,
   type Games,
+  type Layout,
   type Listing,
   type Lock,
   type Progress,
@@ -35,10 +36,11 @@ import {
   removeAccounts,
   removeFavorite,
   renameFavorite,
+  setLayout as saveLayout,
   start,
   stopLaunches,
 } from "./api";
-import { type Group, SORTS, type Sort, arrange } from "./arrange";
+import { type Group, SORTS, type Sort, arrange, moved } from "./arrange";
 import { Details } from "./Details";
 import { GamesView } from "./GamesView";
 import { Icon } from "./Icon";
@@ -57,7 +59,9 @@ const NOTICE_TIME = 4000;
 const PROBLEM_TIME = 12000;
 const LOOKUP_DELAY = 350;
 const CANCEL_DELAY = 400;
-const NO_LOCK: Lock = { has_password: false, locked: false, whole_app: false, groups: [] };
+const NO_LOCK: Lock = { has_password: false, locked: false, whole_app: false, groups: [], hello: false };
+const NO_LAYOUT: Layout = { order: [], folded: [] };
+const OLD_FOLDED = "folded-groups";
 const SECRETS: Detail[] = ["password", "login", "cookie"];
 
 interface Taken {
@@ -79,6 +83,8 @@ export default function App() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [stage, setStage] = useState<"starting" | "locked" | "open">("starting");
   const [guard, setGuard] = useState<Lock>(NO_LOCK);
+  const [layout, setLayout] = useState<Layout>(NO_LAYOUT);
+  const [asksPin, setAsksPin] = useState(true);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [toLock, setToLock] = useState<{ group: string | null } | null>(null);
   const [groupMenu, setGroupMenu] = useState<{ at: Point; group: Group } | null>(null);
@@ -113,10 +119,19 @@ export default function App() {
     setNotice({ text: String(error), failed: true });
   }, []);
 
-  const show = useCallback(({ accounts, lock }: Listing) => {
+  const show = useCallback(({ accounts, lock, layout }: Listing) => {
+    const locked = lock.locked && lock.whole_app;
     setAccounts(accounts);
     setGuard(lock);
-    setStage(lock.locked && lock.whole_app ? "locked" : "open");
+    setLayout(layout);
+    setStage(locked ? "locked" : "open");
+    const old = localStorage.getItem(OLD_FOLDED);
+    if (old === null || locked) return;
+    // older versions kept group names here in plain text
+    localStorage.removeItem(OLD_FOLDED);
+    const next = { ...layout, folded: JSON.parse(old) as string[] };
+    setLayout(next);
+    saveLayout(next).catch(() => undefined);
   }, []);
 
   const refresh = useCallback(async () => {
@@ -219,6 +234,7 @@ export default function App() {
       setMenu(null);
       setGroupMenu(null);
       setAsking(null);
+      setAsksPin(false);
       void refresh();
       checkStatus();
     });
@@ -268,8 +284,12 @@ export default function App() {
   }, [place, games]);
 
   const groups = useMemo(
-    () => arrange(accounts, guard, query, sort as Sort),
-    [accounts, guard, query, sort],
+    () => arrange(accounts, guard, layout, query, sort as Sort),
+    [accounts, guard, layout, query, sort],
+  );
+  const names = useMemo(
+    () => arrange(accounts, guard, layout, "", "custom").map((group) => group.name),
+    [accounts, guard, layout],
   );
   const groupNames = useMemo(
     () => [...new Set(accounts.map((account) => account.group))].sort(),
@@ -425,6 +445,20 @@ export default function App() {
     await showGames();
   };
 
+  const change = (part: Partial<Layout>) => {
+    const next = { ...layout, ...part };
+    setLayout(next);
+    saveLayout(next).catch((error) => {
+      complain(error);
+      void refresh();
+    });
+  };
+
+  const shift = (group: string, by: -1 | 1) => {
+    const to = names.indexOf(group) + by;
+    if (to >= 0 && to < names.length) change({ order: moved(names, group, to) });
+  };
+
   const lockThis = async (group: string) => {
     if (guard.whole_app) {
       return complain('The whole app gets locked. Turn off "Ask for it on start" to lock one group.');
@@ -551,7 +585,7 @@ export default function App() {
       {stage === "starting" ? (
         <main />
       ) : stage === "locked" ? (
-        <Unlock className="locked" onUnlocked={begin} />
+        <Unlock wholeApp pin={guard.hello} askPin={asksPin} onUnlocked={begin} />
       ) : view === "settings" ? (
         <SettingsView
           key={toLock ? "password" : "all"}
@@ -632,6 +666,11 @@ export default function App() {
                 nameOf={nameOf}
                 empty={empty}
                 asking={asking?.group ?? null}
+                pin={guard.hello}
+                names={names}
+                folded={layout.folded}
+                onOrder={(order) => change({ order })}
+                onFold={(folded) => change({ folded })}
                 onAsk={(group) => setAsking(group === null ? null : { group, lockAfter: false })}
                 onUnlocked={unlocked}
                 onGroupMenu={(at, group) => setGroupMenu({ at, group })}
@@ -811,27 +850,32 @@ export default function App() {
         </main>
       )}
 
-      <footer>
-        <span className={status?.ready ? "ready" : undefined}>
-          {status && !status.multi
-            ? "Multi off"
-            : status && !status.ready
-              ? "Quit Roblox first"
-              : "Multi ready"}
-        </span>
-        {status?.api_port && (
-          <span className={status.api_problem ? undefined : "ready"}>
-            {status.api_problem ?? `API ${status.api_port}`}
+      {stage !== "locked" && (
+        <footer>
+          <span className={status?.ready ? "ready" : undefined}>
+            {status && !status.multi
+              ? "Multi off"
+              : status && !status.ready
+                ? "Quit Roblox first"
+                : "Multi ready"}
           </span>
-        )}
-        {view !== "accounts" && notice?.failed && <span className="failed">{notice.text}</span>}
-        <span className="count">{status?.running ?? 0} open</span>
-      </footer>
+          {status?.api_port && (
+            <span className={status.api_problem ? undefined : "ready"}>
+              {status.api_problem ?? `API ${status.api_port}`}
+            </span>
+          )}
+          {view !== "accounts" && notice?.failed && <span className="failed">{notice.text}</span>}
+          <span className="count">{status?.running ?? 0} open</span>
+        </footer>
+      )}
 
       {groupMenu && (
         <GroupMenu
           at={groupMenu.at}
           lock={groupMenu.group.lock}
+          first={names[0] === groupMenu.group.name}
+          last={names[names.length - 1] === groupMenu.group.name}
+          onShift={(by) => shift(groupMenu.group.name, by)}
           onLock={() => void lockThis(groupMenu.group.name)}
           onUnlock={() => setAsking({ group: groupMenu.group.name, lockAfter: false })}
           onRelease={() => void releaseThis(groupMenu.group.name)}

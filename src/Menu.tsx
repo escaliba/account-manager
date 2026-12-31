@@ -1,17 +1,29 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type Account, type Detail, readClipboard } from "./api";
+import { Icon } from "./Icon";
 import { useSure } from "./useSure";
 
 const EDGE = 6;
 
-const DETAILS: [Detail, string][] = [
+const PLAIN: [Detail, string][] = [
   ["username", "Username"],
-  ["password", "Password"],
-  ["login", "User:pass"],
-  ["cookie", "Cookie"],
   ["user_id", "User ID"],
   ["profile", "Profile link"],
 ];
+const SECRET: [Detail, string][] = [
+  ["cookie", "Cookie"],
+  ["password", "Password"],
+  ["login", "User:pass"],
+];
+const OPEN_AFTER = 80;
+const CLOSE_AFTER = 220;
 
 export interface Point {
   x: number;
@@ -67,7 +79,10 @@ function Menu({ at, label, takesFocus, onClose, children }: MenuProps) {
   const step = (event: KeyboardEvent) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
-    const items = [...(box.current?.querySelectorAll<HTMLElement>("button:enabled") ?? [])];
+    const own = document.activeElement?.closest("[role=menu]") ?? box.current;
+    const items = [...(own?.querySelectorAll<HTMLElement>("button:enabled") ?? [])].filter(
+      (it) => it.closest("[role=menu]") === own,
+    );
     const from = items.indexOf(document.activeElement as HTMLElement);
     const by = event.key === "ArrowDown" ? 1 : from < 0 ? 0 : -1;
     items[(from + by + items.length) % items.length]?.focus();
@@ -88,6 +103,69 @@ function Menu({ at, label, takesFocus, onClose, children }: MenuProps) {
   );
 }
 
+function Branch({ label, children }: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const timer = useRef(0);
+  const byKey = useRef(false);
+
+  const turn = (next: boolean, after: number) => {
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setOpen(next), after);
+  };
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  useLayoutEffect(() => {
+    const menu = box.current;
+    if (!open || !menu) return;
+    const { right, bottom } = menu.getBoundingClientRect();
+    if (right > innerWidth - EDGE) menu.classList.add("flipped");
+    const over = bottom - (innerHeight - EDGE);
+    if (over > 0) menu.style.top = `${menu.offsetTop - over}px`;
+    if (byKey.current) menu.querySelector("button")?.focus();
+    byKey.current = false;
+  }, [open]);
+
+  return (
+    <div
+      className="branch"
+      onPointerEnter={() => turn(true, OPEN_AFTER)}
+      onPointerLeave={() => turn(false, CLOSE_AFTER)}
+      onKeyDown={(event) => {
+        if (event.key === "ArrowRight" && !open) {
+          byKey.current = true;
+          setOpen(true);
+        } else if (event.key === "ArrowLeft" && open) {
+          setOpen(false);
+          button.current?.focus();
+        }
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(event) => {
+          byKey.current = event.detail === 0;
+          clearTimeout(timer.current);
+          setOpen(true);
+        }}
+      >
+        {label}
+        <Icon name="chevron" />
+      </button>
+      {open && (
+        <div ref={box} className="menu twig" role="menu" aria-label={label}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface AccountMenuProps {
   at: Point;
   accounts: Account[];
@@ -103,13 +181,13 @@ export function AccountMenu(props: AccountMenuProps) {
   const { sure, ask, confirm } = useSure();
   const several = accounts.length > 1 ? ` ${accounts.length}` : "";
   const known = accounts.some((account) => account.has_password);
+  const secret = SECRET.filter(([what]) => known || what === "cookie");
 
-  const item = (label: string, act: () => void, disabled = false) => (
+  const item = (label: string, act: () => void) => (
     <button
       key={label}
       type="button"
       role="menuitem"
-      disabled={disabled}
       onClick={() => {
         act();
         onClose();
@@ -118,17 +196,18 @@ export function AccountMenu(props: AccountMenuProps) {
       {label}
     </button>
   );
+  const copy = ([what, label]: [Detail, string]) => item(label, () => onCopy(what, label));
 
   return (
     <Menu at={at} label="Account" takesFocus onClose={onClose}>
       {item(`Join${several && ` with${several}`}`, onJoin)}
-      {item("Browser", onBrowser)}
-      <h3>Copy</h3>
-      <div className="copies">
-        {DETAILS.map(([what, label]) =>
-          item(label, () => onCopy(what, label), !known && (what === "password" || what === "login")),
-        )}
-      </div>
+      {item("Open in browser", onBrowser)}
+      <Branch label="Copy">
+        {PLAIN.map(copy)}
+        <hr />
+        {secret.map(copy)}
+      </Branch>
+      <hr />
       <button
         type="button"
         role="menuitem"
@@ -150,17 +229,22 @@ export function AccountMenu(props: AccountMenuProps) {
 interface GroupMenuProps {
   at: Point;
   lock: "none" | "open" | "shut";
+  first: boolean;
+  last: boolean;
+  onShift: (by: -1 | 1) => void;
   onLock: () => void;
   onUnlock: () => void;
   onRelease: () => void;
   onClose: () => void;
 }
 
-export function GroupMenu({ at, lock, onLock, onUnlock, onRelease, onClose }: GroupMenuProps) {
-  const item = (label: string, act: () => void) => (
+export function GroupMenu(props: GroupMenuProps) {
+  const { at, lock, first, last, onShift, onLock, onUnlock, onRelease, onClose } = props;
+  const item = (label: string, act: () => void, disabled = false) => (
     <button
       type="button"
       role="menuitem"
+      disabled={disabled}
       onClick={() => {
         act();
         onClose();
@@ -174,6 +258,13 @@ export function GroupMenu({ at, lock, onLock, onUnlock, onRelease, onClose }: Gr
     <Menu at={at} label="Group" takesFocus onClose={onClose}>
       {lock === "shut" ? item("Unlock", onUnlock) : item("Lock group", onLock)}
       {lock === "open" && item("Remove lock", onRelease)}
+      {!(first && last) && (
+        <>
+          <hr />
+          {item("Move up", () => onShift(-1), first)}
+          {item("Move down", () => onShift(1), last)}
+        </>
+      )}
     </Menu>
   );
 }

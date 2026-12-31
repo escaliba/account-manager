@@ -35,11 +35,32 @@ impl Key {
         Ok(Self { salt, secret })
     }
 
-    pub fn belongs_to(&self, password: &str) -> bool {
-        Self::derive(password, self.salt).is_ok_and(|other| {
-            let pairs = self.secret.iter().zip(other.secret.iter());
-            pairs.fold(0, |sum, (a, b)| sum | (a ^ b)) == 0
+    pub fn from_secret(secret: Zeroizing<[u8; 32]>) -> Self {
+        Self {
+            salt: [0; SALT],
+            secret,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new([&self.salt[..], &self.secret[..]].concat())
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let (salt, secret) = bytes.split_first_chunk::<SALT>()?;
+        Some(Self {
+            salt: *salt,
+            secret: Zeroizing::new(secret.try_into().ok()?),
         })
+    }
+
+    pub fn is(&self, other: &Self) -> bool {
+        let pairs = self.secret.iter().zip(other.secret.iter());
+        pairs.fold(0, |sum, (a, b)| sum | (a ^ b)) == 0
+    }
+
+    pub fn belongs_to(&self, password: &str) -> bool {
+        Self::derive(password, self.salt).is_ok_and(|other| self.is(&other))
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {

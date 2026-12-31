@@ -1,14 +1,16 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
   type Lock,
   type Settings,
   copyApiPassword,
+  hasHello,
   loadSettings,
   lockWholeApp,
   saveSettings,
-  setAppPassword,
+  useHello as wantHello,
 } from "./api";
 import { Icon } from "./Icon";
+import { PasswordForm } from "./PasswordForm";
 import { Unlock } from "./Unlock";
 
 type Toggle = {
@@ -34,12 +36,18 @@ export function SettingsView(props: Props) {
   const { onLockChanged, onPassword } = props;
   const [settings, setSettings] = useState<Settings | null>(null);
   const [copied, setCopied] = useState(false);
-  const [changing, setChanging] = useState(setsPassword);
-  const [asking, setAsking] = useState(false);
+  const [form, setForm] = useState<"set" | "change" | "remove" | null>(setsPassword ? "set" : null);
+  const [asking, setAsking] = useState<"start" | "pin" | null>(null);
+  const [hasPin, setHasPin] = useState(lock.hello);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     loadSettings().then(setSettings, onError);
   }, [onError]);
+
+  useEffect(() => {
+    hasHello().then((available) => setHasPin((now) => now || available), () => undefined);
+  }, []);
 
   useEffect(() => {
     const close = (event: KeyboardEvent) => event.key === "Escape" && onClose();
@@ -96,14 +104,25 @@ export function SettingsView(props: Props) {
     />
   );
 
-  const askOnStart = async (wanted: boolean) => {
+  const apply = async (action: "start" | "pin") => {
+    setBusy(true);
     try {
-      await lockWholeApp(wanted);
-      setAsking(false);
+      if (action === "start") await lockWholeApp(!lock.whole_app);
+      else await wantHello(!lock.hello);
+      setAsking(null);
     } catch (error) {
       onError(error);
     }
+    setBusy(false);
     await onLockChanged();
+  };
+
+  const saved = async () => {
+    const renewsPin = form === "change" && lock.hello;
+    setForm(null);
+    // the PIN opened the old password's key
+    if (renewsPin) await wantHello(true).catch(onError);
+    await onPassword();
   };
 
   const copy = async () => {
@@ -116,26 +135,60 @@ export function SettingsView(props: Props) {
     }
   };
 
+  const guarded = (action: "start" | "pin") => () => {
+    if (lock.locked) setAsking(asking === action ? null : action);
+    else void apply(action);
+  };
+  const lockSwitch = (id: string, label: string, action: "start" | "pin", on: boolean) => (
+    <>
+      <div className={lock.has_password ? "row" : "row off"}>
+        <label htmlFor={id}>{label}</label>
+        <input
+          id={id}
+          type="checkbox"
+          role="switch"
+          checked={on}
+          disabled={!lock.has_password || busy}
+          onChange={guarded(action)}
+        />
+      </div>
+      {asking === action && (
+        <Unlock
+          pin={lock.hello}
+          askPin
+          onUnlocked={() => apply(action)}
+          onCancel={() => setAsking(null)}
+        />
+      )}
+    </>
+  );
+
   return (
     <main className="settings">
-      <section>
-        <h2>Launching</h2>
-        {toggle("multi", "Multi accounts")}
-        {toggle("close_old", "Prevent duplicate instances")}
-        {toggle("rejoin", "Auto rejoin after a disconnect")}
-        {toggle("name_windows", "Name windows after accounts")}
-        {toggle(
-          "async_launch",
-          <>
-            Async launching
-            {!settings.async_launch && <i>seconds apart</i>}
-          </>,
-          false,
-          !settings.async_launch && number("delay", "Seconds between accounts"),
-        )}
-        {toggle("limit_fps", "FPS cap", false, number("fps", "FPS", !settings.limit_fps))}
-      </section>
       <div>
+        <section>
+          <h2>Launching</h2>
+          {toggle("multi", "Multi accounts")}
+          {toggle("close_old", "Prevent duplicate instances")}
+          {toggle("rejoin", "Auto rejoin after a disconnect")}
+          {toggle(
+            "async_launch",
+            <>
+              Async launching
+              {!settings.async_launch && <i>seconds apart</i>}
+            </>,
+            false,
+            !settings.async_launch && number("delay", "Seconds between accounts"),
+          )}
+          {toggle("limit_fps", "FPS cap", false, number("fps", "FPS", !settings.limit_fps))}
+        </section>
+        <section>
+          <h2>Accounts</h2>
+          {toggle("name_windows", "Name windows after accounts")}
+          {toggle("save_passwords", "Save Roblox passwords on log in")}
+        </section>
+      </div>
+      <div className="tall">
         <section>
           <h2>Local API</h2>
           {toggle(
@@ -179,55 +232,47 @@ export function SettingsView(props: Props) {
         </section>
         <section>
           <h2>Security</h2>
-          {toggle("save_passwords", "Save passwords on log in")}
-          <div className="row wide">
-            <span>App password</span>
-            <button type="button" aria-expanded={changing} onClick={() => setChanging(!changing)}>
-              {changing ? "Cancel" : lock.has_password ? "Change" : "Set"}
-            </button>
-          </div>
-          {changing && (
+          {form ? (
             <PasswordForm
-              hasPassword={lock.has_password}
+              key={form}
+              mode={form}
               forGroup={forGroup}
-              onError={onError}
-              onDone={async () => {
-                setChanging(false);
-                await onPassword();
-              }}
+              onDone={saved}
+              onCancel={() => setForm(null)}
             />
-          )}
-          <div className={lock.has_password ? "row" : "row off"}>
-            <label htmlFor="whole_app">Ask for it on start</label>
-            <input
-              id="whole_app"
-              type="checkbox"
-              role="switch"
-              checked={lock.whole_app}
-              disabled={!lock.has_password}
-              onChange={(event) => {
-                if (lock.locked) setAsking(!asking);
-                else void askOnStart(event.target.checked);
-              }}
-            />
-          </div>
-          {asking && (
-            <Unlock
-              className="unlock"
-              onUnlocked={() => askOnStart(!lock.whole_app)}
-              onCancel={() => setAsking(false)}
-            />
-          )}
-          {toggle(
-            "auto_lock",
+          ) : (
             <>
-              Lock when unused<i>minutes</i>
-            </>,
-            !lock.has_password,
-            number("auto_lock_after", "Minutes until it locks", !lock.has_password || !settings.auto_lock),
-          )}
-          {lock.has_password && !lock.whole_app && lock.groups.length === 0 && (
-            <p className="hint">Right-click a group to lock only that one.</p>
+              <div className="row wide">
+                <span>App password</span>
+                <span className="tools">
+                  {lock.has_password && (
+                    <button type="button" onClick={() => setForm("remove")}>
+                      Remove
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setForm(lock.has_password ? "change" : "set")}>
+                    {lock.has_password ? "Change" : "Set"}
+                  </button>
+                </span>
+              </div>
+              {hasPin && lockSwitch("hello", "Unlock with Windows PIN", "pin", lock.hello)}
+              {lockSwitch("whole_app", "Ask for it on start", "start", lock.whole_app)}
+              {toggle(
+                "auto_lock",
+                <>
+                  Lock when unused<i>minutes</i>
+                </>,
+                !lock.has_password,
+                number(
+                  "auto_lock_after",
+                  "Minutes until it locks",
+                  !lock.has_password || !settings.auto_lock,
+                ),
+              )}
+              {lock.has_password && !lock.whole_app && lock.groups.length === 0 && (
+                <p className="hint">Right-click a group to lock only that one.</p>
+              )}
+            </>
           )}
         </section>
       </div>
@@ -235,65 +280,5 @@ export function SettingsView(props: Props) {
         Back
       </button>
     </main>
-  );
-}
-
-interface PasswordProps {
-  hasPassword: boolean;
-  forGroup: string | null;
-  onError: (error: unknown) => void;
-  onDone: () => Promise<void>;
-}
-
-function PasswordForm({ hasPassword, forGroup, onError, onDone }: PasswordProps) {
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [again, setAgain] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  const removing = hasPassword && !next && !again;
-  const ready = next === again && (removing ? current !== "" : next !== "");
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!ready || busy) return;
-    setBusy(true);
-    try {
-      await setAppPassword(current, next, forGroup === null);
-      await onDone();
-    } catch (error) {
-      onError(error);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const field = (label: string, value: string, set: (text: string) => void, focus = false) => (
-    <input
-      type="password"
-      value={value}
-      placeholder={label}
-      aria-label={label}
-      autoComplete="off"
-      autoFocus={focus}
-      onChange={(event) => set(event.target.value)}
-    />
-  );
-
-  return (
-    <form className="password" onSubmit={(event) => void submit(event)}>
-      {hasPassword && field("Current password", current, setCurrent, true)}
-      <div className="pair">
-        {field("New password", next, setNext, !hasPassword)}
-        {field("Again", again, setAgain)}
-        <button type="submit" disabled={!ready || busy}>
-          {removing ? "Remove" : "Save"}
-        </button>
-      </div>
-      <p>
-        {forGroup !== null && `Locks ${forGroup}. `}
-        If you forget it, locked accounts can't be recovered.
-      </p>
-    </form>
   );
 }

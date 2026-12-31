@@ -37,6 +37,8 @@ impl<T: Stored> Vault<T> {
         let files = Files::new(path, days_kept);
         let (value, restored) = match files.read(T::read) {
             Found::Good { value, restored } => (Ok(value), restored),
+            // without copies it's only a cache, which can start over
+            Found::Broken(_) if days_kept == 0 => (Ok(T::default()), false),
             Found::Broken(reason) => (Err(reason), false),
             Found::Nothing => (Ok(T::default()), false),
         };
@@ -119,6 +121,23 @@ mod tests {
         assert!(matches!(vault.get(), Err(Error::StoreUnreadable(_))));
         assert!(vault.edit(|value| value.push(1)).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"from another windows install");
+    }
+
+    #[test]
+    fn a_cache_keeps_no_copies_and_starts_over_when_broken() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("pictures.dat");
+        for value in 1..4 {
+            Numbers::open(path.clone(), 0)
+                .edit(|it| it.push(value))
+                .unwrap();
+        }
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+        assert_eq!(Numbers::open(path.clone(), 0).get().unwrap(), [1, 2, 3]);
+        fs::write(&path, b"broken").unwrap();
+        let again = Numbers::open(path, 0);
+        assert!(again.get().unwrap().is_empty());
+        again.edit(|it| it.push(1)).unwrap();
     }
 
     #[test]

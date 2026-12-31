@@ -5,6 +5,7 @@ use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use crate::hello::Hello;
 use crate::seal::{self, Key};
 use crate::store::Account;
 use crate::vault::Stored;
@@ -17,6 +18,13 @@ const FIRST_LOCKED_FORMAT: &[u8] = b"AMLOCK1\0";
 pub struct Group {
     pub name: String,
     pub count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Layout {
+    pub order: Vec<String>,
+    pub folded: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -38,6 +46,8 @@ pub struct Inside {
     pub locked_groups: Vec<String>,
     pub whole_app: bool,
     pub lock: Lock,
+    pub layout: Layout,
+    pub hello: Option<Hello>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -47,12 +57,16 @@ struct Outer {
     groups: Vec<Group>,
     whole_app: bool,
     envelope: Option<String>,
+    layout: Layout,
+    hello: Option<Hello>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Secret {
     accounts: Vec<Account>,
     groups: Vec<String>,
+    #[serde(default)]
+    layout: Layout,
 }
 
 impl Inside {
@@ -95,11 +109,15 @@ impl Inside {
     pub fn tidy(&mut self) {
         let secret = self.take_secret();
         self.accounts.extend(secret);
+        let accounts = &self.accounts;
+        let has_accounts = |name: &String| accounts.iter().any(|it| it.group() == name);
         if !matches!(self.lock, Lock::Shut { .. }) {
-            let accounts = &self.accounts;
-            self.locked_groups
-                .retain(|name| accounts.iter().any(|it| it.group() == name));
+            self.locked_groups.retain(has_accounts);
         }
+        let locked_groups = &self.locked_groups;
+        let exists = |name: &String| has_accounts(name) || locked_groups.contains(name);
+        self.layout.order.retain(exists);
+        self.layout.folded.retain(exists);
     }
 
     pub fn shut(&mut self) -> Outcome<()> {
@@ -112,6 +130,9 @@ impl Inside {
             false => self.groups(),
         };
         self.take_secret();
+        if self.whole_app {
+            self.layout = Layout::default();
+        }
         self.locked_groups = groups.iter().map(|it| it.name.clone()).collect();
         self.lock = Lock::Shut { envelope, groups };
         Ok(())
@@ -123,6 +144,9 @@ impl Inside {
             let secret = secret(&plain)?;
             self.accounts.extend(secret.accounts);
             self.locked_groups = secret.groups;
+            if self.whole_app {
+                self.layout = secret.layout;
+            }
         }
         self.lock = Lock::Open(key);
         Ok(())
@@ -162,6 +186,10 @@ impl Inside {
         let secret = Secret {
             accounts: self.split().0,
             groups: self.locked_groups.clone(),
+            layout: match self.whole_app {
+                true => self.layout.clone(),
+                false => Layout::default(),
+            },
         };
         seal::lock(&json(&secret)?, key)
     }
@@ -205,6 +233,8 @@ impl Stored for Inside {
             locked_groups: outer.groups.into_iter().map(|it| it.name).collect(),
             whole_app: outer.whole_app,
             lock,
+            layout: outer.layout,
+            hello: outer.hello,
         })
     }
 
@@ -221,6 +251,11 @@ impl Stored for Inside {
                 false => self.groups(),
             },
             whole_app: self.whole_app,
+            layout: match self.whole_app {
+                true => Layout::default(),
+                false => self.layout.clone(),
+            },
+            hello: self.hello.clone(),
             envelope: envelope.map(|envelope| BASE64_STANDARD.encode(envelope)),
         })
     }
@@ -231,6 +266,7 @@ fn secret(plain: &[u8]) -> Outcome<Secret> {
         return Ok(Secret {
             accounts: from_json(plain)?,
             groups: Vec::new(),
+            layout: Layout::default(),
         });
     }
     from_json(plain)

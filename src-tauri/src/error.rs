@@ -38,6 +38,16 @@ pub enum Error {
     GroupLocked(String),
     #[error("Wrong password")]
     WrongPassword,
+    #[error("Windows doesn't know this PIN key anymore, use your password")]
+    HelloChanged,
+    #[error("Cancelled")]
+    HelloCancelled,
+    #[error("Windows locked the PIN for now, use your password")]
+    HelloLocked,
+    #[error("The Windows PIN didn't work, use your password")]
+    HelloFailed,
+    #[error("Windows PIN: {0}")]
+    Hello(windows::core::Error),
     #[error("No password saved for this one")]
     NoPassword,
     #[error("Not a cookie or user:pass")]

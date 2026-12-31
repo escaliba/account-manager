@@ -446,12 +446,47 @@ h3 {
   opacity: 0.7;
 }
 
+.group {
+  position: relative;
+}
+
+.group.carried {
+  opacity: 0.45;
+}
+
+.group.above::before,
+.group.below::after {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: #fff;
+  content: "";
+}
+
+.group.above::before {
+  top: -1px;
+}
+
+.group.below::after {
+  bottom: -1px;
+}
+
 .unlock {
-  display: grid;
-  grid-template-columns: minmax(0, 210px) auto minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 7px;
+  gap: 6px 10px;
   padding: 7px 9px;
+}
+
+.unlock .starred {
+  width: 200px;
+}
+
+:is(.unlock, .locked) .main {
+  flex: none;
 }
 
 .unlock p {
@@ -731,7 +766,7 @@ h3 {
   overflow-y: auto;
 }
 
-.settings > div {
+.settings > .tall {
   grid-row: 1 / span 2;
   grid-column: 2;
 }
@@ -802,7 +837,15 @@ h3 {
   font-size: 13px;
 }
 
-.password p,
+.settings .password {
+  padding-top: 9px;
+}
+
+.password p {
+  min-height: 18px;
+}
+
+.password p:not(.failed),
 .hint {
   color: var(--dim);
 }
@@ -817,16 +860,46 @@ h3 {
 }
 
 .locked {
-  display: grid;
+  display: flex;
   flex: 1;
-  grid-template-columns: 210px auto;
-  gap: 7px;
-  place-content: center;
-  padding-bottom: 40px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding-bottom: 32px;
+}
+
+.locked img {
+  width: 76px;
+  height: 76px;
+  margin-bottom: 10px;
+}
+
+.locked .tools {
+  flex-direction: column;
+  width: 320px;
+  gap: 9px;
+}
+
+.locked .starred {
+  flex: none;
+}
+
+.locked :is(input, .tools > button) {
+  height: 40px;
+  font-size: 15px;
+}
+
+.locked input {
+  padding-inline: 12px 40px;
+}
+
+.locked .starred button {
+  width: 40px;
+  height: 40px;
 }
 
 .locked p {
-  grid-column: 1 / -1;
   min-height: 19px;
   font-size: 13px;
 }
@@ -836,7 +909,7 @@ h3 {
   z-index: 1;
   display: flex;
   flex-direction: column;
-  width: 196px;
+  width: 168px;
   padding: 4px;
   border: 1px solid var(--line-lit);
   border-radius: 3px;
@@ -864,21 +937,52 @@ h3 {
   outline: none;
 }
 
-.menu h3 {
-  height: 25px;
-  margin-top: 4px;
-  padding: 3px 8px 0;
-  border-top: 1px solid var(--line);
-  border-bottom: 0;
-  background: none;
+.menu button:disabled {
+  opacity: 0.4;
 }
 
-.copies {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin-bottom: 4px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--line);
+.menu hr {
+  width: 100%;
+  height: 1px;
+  margin: 4px 0;
+  border: 0;
+  background: var(--line);
+}
+
+.branch {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.branch > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.branch > button svg {
+  margin-right: -3px;
+  color: var(--dim);
+  transform: rotate(-90deg);
+}
+
+.menu .branch > button[aria-expanded="true"] {
+  border-color: transparent;
+  background: #232327;
+  color: #fff;
+}
+
+.twig {
+  position: absolute;
+  top: -5px;
+  left: calc(100% + 2px);
+  width: 136px;
+}
+
+.twig.flipped {
+  right: calc(100% + 2px);
+  left: auto;
 }
 
 [role="switch"] {

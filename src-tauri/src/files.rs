@@ -49,7 +49,7 @@ impl Files {
         }
         for copy in self.copies() {
             if let Ok(Some(value)) = load(&copy) {
-                let _ = fs::rename(&self.path, self.path.with_extension("broken"));
+                let _ = fs::rename(&self.path, self.broken());
                 let _ = fs::copy(&copy, &self.path);
                 return Found::Good {
                     value,
@@ -80,9 +80,10 @@ impl Files {
         if fs::read(&staged)? != sealed {
             return Err(std::io::Error::other("the disk returned different data"));
         }
-        if !self.path.exists() {
+        if self.days == 0 || !self.path.exists() {
             return fs::rename(&staged, &self.path);
         }
+        fs::create_dir_all(self.folder())?;
         self.keep_today();
         let swapped = unsafe {
             ReplaceFileW(
@@ -104,12 +105,16 @@ impl Files {
         for copy in self.copies() {
             let _ = fs::remove_file(copy);
         }
-        let _ = fs::remove_file(self.path.with_extension("broken"));
+        let _ = fs::remove_file(self.broken());
         let _ = fs::copy(&self.path, self.last());
     }
 
     fn last(&self) -> PathBuf {
-        self.path.with_extension("bak")
+        self.folder().join(format!("{}.bak", self.stem()))
+    }
+
+    fn broken(&self) -> PathBuf {
+        self.folder().join(format!("{}.broken", self.stem()))
     }
 
     fn folder(&self) -> PathBuf {
@@ -139,9 +144,6 @@ impl Files {
     }
 
     fn keep_today(&self) {
-        if self.days == 0 {
-            return;
-        }
         let now = unsafe { GetLocalTime() };
         let day = format!("{:04}-{:02}-{:02}", now.wYear, now.wMonth, now.wDay);
         let copy = self.folder().join(format!("{}-{day}.dat", self.stem()));
@@ -149,9 +151,7 @@ impl Files {
             return;
         }
         let staged = copy.with_extension("tmp");
-        let kept = fs::create_dir_all(self.folder())
-            .and_then(|()| fs::copy(&self.path, &staged))
-            .and_then(|_| fs::rename(&staged, &copy));
+        let kept = fs::copy(&self.path, &staged).and_then(|_| fs::rename(&staged, &copy));
         let daily = self.daily();
         if kept.is_ok() && daily.len() > self.days {
             for old in &daily[..daily.len() - self.days] {

@@ -218,12 +218,22 @@ impl Prefs {
     }
 
     pub fn fill(&self, found: &[Game]) -> Result<()> {
+        let facts = |it: &Game| (it.place_id, it.universe_id, it.name.clone());
+        let news = |game: &Game| {
+            let found = found.iter().find(|it| it.text == game.text)?;
+            (facts(found) != facts(game)).then(|| facts(found))
+        };
+        let is_known = |saved: &Saved| {
+            let mut games = saved.favorites.iter().chain(&saved.recent);
+            games.all(|game| news(game).is_none())
+        };
+        if self.0.look(is_known)? {
+            return Ok(());
+        }
         self.0.edit(|saved| {
             for game in saved.favorites.iter_mut().chain(&mut saved.recent) {
-                if let Some(found) = found.iter().find(|it| it.text == game.text) {
-                    game.place_id = found.place_id;
-                    game.universe_id = found.universe_id;
-                    game.name.clone_from(&found.name);
+                if let Some(news) = news(game) {
+                    (game.place_id, game.universe_id, game.name) = news;
                 }
             }
         })
@@ -324,5 +334,21 @@ mod tests {
             assert!(prefs.save_settings(wrong).is_err());
         }
         assert_eq!(prefs.settings().api_password, saved.api_password);
+    }
+
+    #[test]
+    fn known_game_names_are_not_written_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("settings.dat");
+        let prefs = Prefs::open(path.clone());
+        prefs.add_favorite("1818").unwrap();
+        let mut games = prefs.get().unwrap().unique();
+        games[0].name = Some("Crossroads".into());
+        prefs.fill(&games).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        prefs.fill(&games).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let saved = prefs.get().unwrap();
+        assert_eq!(saved.favorites[0].name.as_deref(), Some("Crossroads"));
     }
 }

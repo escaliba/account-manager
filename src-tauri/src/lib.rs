@@ -6,7 +6,9 @@ mod clipboard;
 mod dpapi;
 mod error;
 mod files;
+mod folder;
 mod fps;
+mod hello;
 mod import;
 mod inside;
 mod instance;
@@ -28,15 +30,19 @@ mod watch;
 mod wipe;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn;
 use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime, State, WindowEvent};
 use tokio::time::sleep;
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
+use windows::core::{HSTRING, w};
 
 use api::Api;
 use error::{Error, Result};
+use inside::Layout;
 use instance::Locks;
 use pictures::{Kind, Pictures};
 use prefs::{Game, Prefs, Saved, Settings};
@@ -107,6 +113,7 @@ struct Status {
 struct Listing {
     accounts: Vec<AccountView>,
     lock: LockView,
+    layout: Layout,
 }
 
 #[derive(Serialize)]
@@ -169,6 +176,7 @@ fn start(store: State<'_, Store>, prefs: State<'_, Prefs>, pictures: State<'_, P
         listing: listing.unwrap_or_else(|_| Listing {
             accounts: Vec::new(),
             lock: store.lock_view(),
+            layout: Layout::default(),
         }),
         games: show(&saved.unwrap_or_default(), &pictures.saved(Kind::Game)),
     }
@@ -182,6 +190,7 @@ fn list(store: &Store) -> Result<Listing> {
     Ok(Listing {
         accounts: accounts.into_iter().map(AccountView::from).collect(),
         lock: store.lock_view(),
+        layout: store.layout(),
     })
 }
 
@@ -198,6 +207,40 @@ fn unlock(store: State<'_, Store>, watch: State<'_, Watch>, password: String) ->
     store.unlock(&password)?;
     watch.look_soon();
     Ok(())
+}
+
+#[tauri::command(async)]
+fn has_hello() -> bool {
+    hello::is_available()
+}
+
+#[tauri::command(async)]
+fn use_hello(store: State<'_, Store>, wanted: bool) -> Result<bool> {
+    let outcome = match wanted {
+        true => store.use_hello(hello::sign_with_new_key),
+        false => store.forget_hello().inspect(|()| hello::forget_key()),
+    };
+    unless_cancelled(outcome)
+}
+
+#[tauri::command(async)]
+fn unlock_with_hello(store: State<'_, Store>, watch: State<'_, Watch>) -> Result<bool> {
+    let opened = unless_cancelled(store.unlock_with_hello(hello::sign_with_saved_key))?;
+    watch.used();
+    watch.look_soon();
+    Ok(opened)
+}
+
+fn unless_cancelled(outcome: Result<()>) -> Result<bool> {
+    match outcome {
+        Err(Error::HelloCancelled) => Ok(false),
+        outcome => outcome.map(|()| true),
+    }
+}
+
+#[tauri::command(async)]
+fn set_layout(store: State<'_, Store>, layout: Layout) -> Result<()> {
+    store.set_layout(layout)
 }
 
 #[tauri::command(async)]
@@ -550,6 +593,10 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         in_use,
         lock_group,
         lock_whole_app,
+        has_hello,
+        use_hello,
+        unlock_with_hello,
+        set_layout,
         set_app_password,
         list_accounts,
         add_account,
@@ -580,6 +627,20 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     ])
 }
 
+fn settle_in(folder: PathBuf) -> std::result::Result<folder::Claim, String> {
+    let claim = folder::claim(&folder).map_err(|error| {
+        format!("The account manager is already open, or its folder can't be used. {error}")
+    })?;
+    folder::take_over(&folder)
+        .map_err(|error| format!("Your accounts couldn't be moved to their new folder: {error}"))?;
+    Ok(claim)
+}
+
+fn complain(problem: &str) {
+    let text = HSTRING::from(problem);
+    unsafe { MessageBoxW(None, &text, w!("Accounts"), MB_ICONERROR) };
+}
+
 pub fn run() {
     let first = tauri::Builder::default().plugin(tauri_plugin_single_instance::init(
         |app, _arguments, _folder| {
@@ -590,7 +651,7 @@ pub fn run() {
             }
         },
     ));
-    with_commands(first)
+    let app = with_commands(first)
         .setup(|app| {
             let handle = app.handle().clone();
             let folder = app.path().app_local_data_dir()?;
@@ -627,12 +688,18 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("the account manager failed to start")
-        .run(|_app, event| {
-            if matches!(event, RunEvent::Exit) {
-                clipboard::clear_secret();
-            }
-        });
+        .expect("the account manager failed to start");
+    // the windows open in run, and Edge would already be using the folder by then
+    let _claim = match app.path().app_local_data_dir().map(settle_in) {
+        Ok(Ok(claim)) => claim,
+        Ok(Err(problem)) => return complain(&problem),
+        Err(error) => return complain(&error.to_string()),
+    };
+    app.run(|_app, event| {
+        if matches!(event, RunEvent::Exit) {
+            clipboard::clear_secret();
+        }
+    });
 }
 
 #[cfg(test)]

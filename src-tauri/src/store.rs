@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::inside::{Group, Inside, Lock};
+use crate::hello::Hello;
+use crate::inside::{Group, Inside, Layout, Lock};
 use crate::roblox::User;
 use crate::seal::{self, Key};
 use crate::vault::Vault;
@@ -48,6 +49,7 @@ pub struct LockView {
     pub locked: bool,
     pub whole_app: bool,
     pub groups: Vec<Group>,
+    pub hello: bool,
 }
 
 pub struct Store(Vault<Inside>);
@@ -70,6 +72,7 @@ impl Store {
                 true => Vec::new(),
                 false => inside.groups(),
             },
+            hello: inside.hello.is_some(),
         });
         view.unwrap_or_default()
     }
@@ -235,15 +238,70 @@ impl Store {
         let key = match self.0.look(|inside| inside.lock.clone())? {
             Lock::None | Lock::Open(_) => return Ok(()),
             Lock::Held(key) => Some(key).filter(|key| key.belongs_to(password)),
-            Lock::Shut { envelope, .. } => {
-                Key::of(&envelope, password).filter(|key| seal::unlock(&envelope, key).is_some())
-            }
+            Lock::Shut { envelope, .. } => Key::of(&envelope, password),
         };
-        let key = key.ok_or(Error::WrongPassword)?;
-        let has_doubles = self.0.change_unsaved(|inside| {
-            if inside.is_locked() {
-                inside.open(key).map_err(Error::StoreUnreadable)?;
+        self.open_with(key.ok_or(Error::WrongPassword)?, Error::WrongPassword)
+    }
+
+    pub fn unlock_with_hello(&self, sign: impl FnOnce(&[u8]) -> Result<Vec<u8>>) -> Result<()> {
+        let hello = self.0.look(|inside| inside.hello.clone())?;
+        let key = hello.ok_or(Error::HelloChanged)?.unwrap(sign)?;
+        self.open_with(key, Error::HelloChanged)
+    }
+
+    pub fn use_hello(&self, sign: impl FnOnce(&[u8]) -> Result<Vec<u8>>) -> Result<()> {
+        let Lock::Open(key) = self.0.look(|inside| inside.lock.clone())? else {
+            return Err(Error::Locked);
+        };
+        let hello = Hello::wrap(&key, sign)?;
+        self.update(|inside| match &inside.lock {
+            // the password may have changed while the prompt was open
+            Lock::Open(now) if now.is(&key) => {
+                inside.hello = Some(hello);
+                Ok(())
             }
+            _ => Err(Error::Locked),
+        })
+    }
+
+    pub fn forget_hello(&self) -> Result<()> {
+        self.update(|inside| {
+            inside.hello = None;
+            Ok(())
+        })
+    }
+
+    pub fn set_layout(&self, layout: Layout) -> Result<()> {
+        self.update(|inside| {
+            if inside.whole_app && inside.is_locked() {
+                return Err(Error::Locked);
+            }
+            inside.layout = layout;
+            Ok(())
+        })
+    }
+
+    pub fn layout(&self) -> Layout {
+        let layout = self
+            .0
+            .look(|inside| match inside.whole_app && inside.is_locked() {
+                true => Layout::default(),
+                false => inside.layout.clone(),
+            });
+        layout.unwrap_or_default()
+    }
+
+    fn open_with(&self, key: Key, wrong: Error) -> Result<()> {
+        let has_doubles = self.0.change_unsaved(|inside| {
+            let fits = match &inside.lock {
+                Lock::None | Lock::Open(_) => return Ok(false),
+                Lock::Held(held) => held.is(&key),
+                Lock::Shut { envelope, .. } => seal::unlock(envelope, &key).is_some(),
+            };
+            if !fits {
+                return Err(wrong);
+            }
+            inside.open(key).map_err(Error::StoreUnreadable)?;
             Ok(inside.has_doubles())
         })?;
         if has_doubles {
@@ -290,6 +348,8 @@ impl Store {
             if inside.is_locked() {
                 return Err(Error::Locked);
             }
+            // it wraps the old key
+            inside.hello = None;
             match key {
                 Some(key) => {
                     inside.lock = Lock::Open(key);
@@ -726,5 +786,74 @@ mod tests {
             assert_eq!(order(&store), [1, 2, 3]);
             assert_eq!(store.get(3).unwrap().cookie, "cookie-3");
         }
+    }
+
+    fn layout(order: &[&str], folded: &[&str]) -> Layout {
+        let names = |names: &[&str]| names.iter().map(|it| it.to_string()).collect();
+        Layout {
+            order: names(order),
+            folded: names(folded),
+        }
+    }
+
+    #[test]
+    fn groups_keep_their_order_and_a_whole_app_lock_hides_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = grouped(&folder);
+        let wanted = layout(&["Mains", "Default"], &["Default"]);
+        store
+            .set_layout(layout(&["Mains", "gone", "Default"], &["Default", "gone"]))
+            .unwrap();
+        assert_eq!(store.layout(), wanted);
+        let again = reopen(&folder);
+        assert_eq!(again.layout(), wanted);
+        let turned = layout(&["Default", "Mains"], &[]);
+        again.set_layout(turned.clone()).unwrap();
+        again.unlock(PASSWORD).unwrap();
+        assert_eq!(again.layout(), turned);
+
+        again.lock_whole_app(true).unwrap();
+        assert_eq!(again.layout(), turned);
+        let locked = reopen(&folder);
+        assert_eq!(locked.layout(), Layout::default());
+        assert!(matches!(locked.set_layout(wanted), Err(Error::Locked)));
+        assert!(every_file(&folder).iter().all(|it| !it.contains("Mains")));
+        locked.unlock(PASSWORD).unwrap();
+        assert_eq!(locked.layout(), turned);
+    }
+
+    #[test]
+    fn a_windows_pin_opens_what_the_password_locked() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = grouped(&folder);
+        let sign = |challenge: &[u8]| Ok([b"tpm", challenge].concat());
+        let other = |challenge: &[u8]| Ok([b"new", challenge].concat());
+        assert!(matches!(
+            store.unlock_with_hello(sign),
+            Err(Error::HelloChanged)
+        ));
+        store.use_hello(sign).unwrap();
+        for held in [true, false] {
+            store.lock().unwrap();
+            if !held {
+                store.let_go().unwrap();
+            }
+            assert!(matches!(
+                store.unlock_with_hello(other),
+                Err(Error::HelloChanged)
+            ));
+            assert!(store.is_locked());
+            store.unlock_with_hello(sign).unwrap();
+            assert_eq!(order(&store), [1, 2, 3]);
+        }
+        let again = reopen(&folder);
+        assert!(again.lock_view().hello && matches!(again.use_hello(sign), Err(Error::Locked)));
+        again.unlock_with_hello(sign).unwrap();
+        assert_eq!(again.get(2).unwrap().cookie, "cookie-2");
+        again
+            .set_password(PASSWORD, Some("second password"), false)
+            .unwrap();
+        assert!(!again.lock_view().hello);
+        assert!(reopen(&folder).unlock_with_hello(sign).is_err());
     }
 }

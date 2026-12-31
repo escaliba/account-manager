@@ -72,7 +72,7 @@ pub async fn run<R: Runtime>(
         .inner_size(480.0, 780.0)
         .theme(Some(tauri::Theme::Dark))
         .incognito(true)
-        .data_directory(data)
+        .data_directory(data.clone())
         .on_navigation(is_roblox)
         .build()?;
 
@@ -81,6 +81,7 @@ pub async fn run<R: Runtime>(
     while app.get_webview_window(WINDOW).is_some() {
         sleep(Duration::from_millis(50)).await;
     }
+    browser::clean_up(data);
     result
 }
 
