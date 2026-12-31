@@ -1,3 +1,11 @@
+## 0.16.0 (2026-12-31)
+- Now called Escaliba Account Manager, with a new logo
+- Find a player in the server list by username
+- Right-click a server for its menu, and job IDs are shown whole
+- The server list asks Roblox less and counts down when it has to wait
+- Ctrl+Z undoes renaming a game
+- The status at the bottom can be hidden, in Settings under Launching
+
 ## 0.15.2 (2026-12-31)
 - Join is below the username and Follow
 - From RAM asks for your password first when a group is locked
