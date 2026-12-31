@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "hide_names",
     "copy_from_accounts",
     "terminate",
+    "arrange_windows",
     "copy_api_password",
     "read_clipboard",
     "status",

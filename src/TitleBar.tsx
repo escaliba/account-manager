@@ -32,7 +32,6 @@ export function TitleBar(props: Props) {
       <span data-tauri-drag-region>{title}</span>
       {!locked && (
         <>
-          {key("Join the Discord", "discord", onDiscord)}
           {key(
             hidden ? "Show usernames" : "Hide usernames",
             hidden ? "hidden" : "eye",
@@ -46,6 +45,7 @@ export function TitleBar(props: Props) {
             groupsLocked,
           )}
           {key("Settings", "gear", onSettings, settingsOpen)}
+          {key("Join the Discord", "discord", onDiscord)}
         </>
       )}
       {key("Minimize", "minimize", () => void appWindow.minimize())}

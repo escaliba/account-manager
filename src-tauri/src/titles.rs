@@ -43,7 +43,7 @@ impl Titles {
     }
 }
 
-fn windows() -> Vec<(HWND, u32)> {
+pub fn windows() -> Vec<(HWND, u32)> {
     unsafe extern "system" fn add(window: HWND, list: LPARAM) -> BOOL {
         unsafe {
             let owned = GetWindow(window, GW_OWNER).is_ok_and(|owner| !owner.is_invalid());

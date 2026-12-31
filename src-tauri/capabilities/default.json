@@ -35,6 +35,7 @@
     "allow-hide-names",
     "allow-copy-from-accounts",
     "allow-terminate",
+    "allow-arrange-windows",
     "allow-copy-api-password",
     "allow-read-clipboard",
     "allow-status",

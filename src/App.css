@@ -1714,9 +1714,14 @@ footer .fresh:is(:hover, :active):not(:disabled) {
   color: var(--red-text);
 }
 
+.all {
+  display: flex;
+  gap: 6px;
+}
+
 .hold {
   position: relative;
-  width: 100%;
+  flex: 1;
   overflow: hidden;
 }
 

@@ -1,3 +1,7 @@
+## 0.14.0 (2026-12-31)
+- The open list can arrange all Roblox windows side by side
+- The Discord button is on the right
+
 ## 0.13.1 (2026-12-31)
 - A Discord button in the title bar
 

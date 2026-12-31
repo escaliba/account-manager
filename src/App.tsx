@@ -24,6 +24,7 @@ import {
   type Status,
   addByLogin,
   addFavorite,
+  arrangeWindows,
   copyFromAccounts,
   editAccount,
   follow,
@@ -1005,6 +1006,9 @@ export default function App() {
             clients={clients}
             avatars={avatars}
             labelOf={labelOf}
+            onArrange={() =>
+              void arrangeWindows().then((count) => say(`Arranged ${count} windows`), complain)
+            }
             onTerminate={(processIds) => void closeRoblox(processIds)}
           />
         </footer>

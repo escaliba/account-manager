@@ -55,10 +55,11 @@ interface Props {
   clients: Client[];
   avatars: Avatars;
   labelOf: (userId: number | null) => string;
+  onArrange: () => void;
   onTerminate: (processIds: number[]) => void;
 }
 
-export function Clients({ clients, avatars, labelOf, onTerminate }: Props) {
+export function Clients({ clients, avatars, labelOf, onArrange, onTerminate }: Props) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now);
   const box = useRef<HTMLDivElement>(null);
@@ -127,10 +128,24 @@ export function Clients({ clients, avatars, labelOf, onTerminate }: Props) {
               );
             })}
           </div>
-          <HoldButton
-            label="Hold to terminate all"
-            onDone={() => onTerminate(clients.map((client) => client.process_id))}
-          />
+          <div className="all">
+            {clients.length > 1 && (
+              <button
+                type="button"
+                title="Side by side, on the screen this window is on"
+                onClick={() => {
+                  setOpen(false);
+                  onArrange();
+                }}
+              >
+                Arrange
+              </button>
+            )}
+            <HoldButton
+              label="Hold to terminate all"
+              onDone={() => onTerminate(clients.map((client) => client.process_id))}
+            />
+          </div>
         </div>
       )}
     </div>

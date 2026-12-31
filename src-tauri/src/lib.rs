@@ -9,6 +9,7 @@ mod error;
 mod files;
 mod folder;
 mod fps;
+mod grid;
 mod hello;
 mod import;
 mod inside;
@@ -43,6 +44,7 @@ use tauri::async_runtime::{spawn, spawn_blocking};
 use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime, State, WebviewWindow, WindowEvent};
 use tokio::time::sleep;
 use windows::Wdk::System::SystemServices::RtlGetVersion;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
 use windows::core::{HSTRING, h, w};
@@ -381,6 +383,14 @@ fn terminate(watch: State<'_, Watch>, process_ids: Vec<u32>) -> Result<usize> {
     watch.look_soon();
     match closed.len() {
         0 => Err(Error::NotClosed),
+        count => Ok(count),
+    }
+}
+
+#[tauri::command(async)]
+fn arrange_windows<R: Runtime>(window: WebviewWindow<R>, watch: State<'_, Watch>) -> Result<usize> {
+    match grid::arrange(&watch.open(), HWND(window.hwnd()?.0)) {
+        0 => Err(Error::NoWindows),
         count => Ok(count),
     }
 }
@@ -784,6 +794,7 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         refresh_avatars,
         copy_from_accounts,
         terminate,
+        arrange_windows,
         copy_api_password,
         read_clipboard,
         edit_account,

@@ -210,6 +210,7 @@ export const loadServers = (place: string, fullest: boolean, cursor: string | nu
 export const hideNames = (hidden: boolean) => invoke<void>("hide_names", { hidden });
 export const terminate = (processIds: number[]) =>
   invoke<number>("terminate", { processIds });
+export const arrangeWindows = () => invoke<number>("arrange_windows");
 export const stopLaunches = () => invoke<void>("stop_launches");
 export const openBrowser = (userIds: number[]) => invoke<void>("open_browser", { userIds });
 

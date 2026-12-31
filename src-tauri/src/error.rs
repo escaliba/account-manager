@@ -22,6 +22,8 @@ pub enum Error {
     Launch(windows::core::Error),
     #[error("Couldn't close Roblox")]
     NotClosed,
+    #[error("No Roblox window to arrange")]
+    NoWindows,
     #[error("Not a place ID or game link")]
     BadPlace,
     #[error("Not a job ID")]
