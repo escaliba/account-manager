@@ -1,3 +1,9 @@
+## 0.15.0 (2026-12-31)
+- Import has a From RAM button, for Roblox Account Manager, its forks, MultiAlt and Roblox Vault
+- It brings over groups, aliases, descriptions and saved passwords too
+- Restoring a backup leaves the API and launch arguments as they are
+- Account windows show the site in their title when it isn't Roblox
+
 ## 0.14.1 (2026-12-31)
 - The open list can shrink and minimize all Roblox windows, Arrange brings them back
 

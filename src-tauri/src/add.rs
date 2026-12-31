@@ -54,7 +54,8 @@ fn save<R: Runtime>(
 pub async fn log_in<R: Runtime>(app: &AppHandle<R>, typed: Option<Typed>) -> Result<Account> {
     app.state::<Store>().can_add()?;
     let roblox = app.state::<Roblox>();
-    let (user, cookie, password) = login::run(app, &roblox, typed)
+    let keep = app.state::<Prefs>().settings().save_passwords;
+    let (user, cookie, password) = login::run(app, &roblox, typed, keep)
         .await
         .inspect_err(|error| journal::note(format!("Login ended: {error}")))?;
     save(app, user, cookie, password)

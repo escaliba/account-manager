@@ -1,11 +1,24 @@
 import { type DragEvent, type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { type Account, type Report, importAccounts, onImport } from "./api";
+import {
+  type Account,
+  type Brought,
+  type Report,
+  dropRam,
+  importAccounts,
+  onImport,
+  pickRam,
+  unlockRam,
+} from "./api";
+import { PasswordField } from "./PasswordField";
+
+const RAM_FILE = /\.json(\.\w+)?$/i;
 
 interface Props {
   open: boolean;
   hidden: boolean;
   notice: ReactNode;
   onAdded: (accounts: Account[]) => Promise<void>;
+  onBrought: (added: number, known: number) => Promise<void>;
   onError: (error: unknown) => void;
   onClose: () => void;
 }
@@ -20,13 +33,18 @@ function explain(failed: Report["failed"]): string[] {
   );
 }
 
-export function ImportPanel({ open, hidden, notice, onAdded, onError, onClose }: Props) {
+export function ImportPanel(props: Props) {
+  const { open, hidden, notice, onAdded, onBrought, onError, onClose } = props;
   const [text, setText] = useState("");
   const [reasons, setReasons] = useState<string[]>([]);
   const [progress, setProgress] = useState<[number, number] | null>(null);
+  const [password, setPassword] = useState<string | null>(null);
+  const [shown, setShown] = useState(false);
+  const [reading, setReading] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
 
-  const busy = progress !== null;
+  const asking = password !== null;
+  const busy = progress !== null || reading;
   const lines = text.split(/\r?\n/);
   const count = lines.filter((line) => line.trim()).length;
 
@@ -37,6 +55,8 @@ export function ImportPanel({ open, hidden, notice, onAdded, onError, onClose }:
     }
     setText("");
     setReasons([]);
+    setPassword(null);
+    setShown(false);
   }, [open]);
 
   useEffect(() => {
@@ -44,8 +64,30 @@ export function ImportPanel({ open, hidden, notice, onAdded, onError, onClose }:
     return () => void steps.then((stop) => stop());
   }, []);
 
+  const bring = async (read: () => Promise<Brought | null>) => {
+    if (busy) return;
+    setReading(true);
+    setReasons([]);
+    try {
+      const brought = await read();
+      if (brought?.state === "password") setPassword("");
+      if (brought?.state === "done") {
+        onClose();
+        await onBrought(brought.added, brought.known);
+      }
+    } catch (error) {
+      setReasons([String(error)]);
+    } finally {
+      setReading(false);
+    }
+  };
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (asking) {
+      if (password) await bring(() => unlockRam(password));
+      return;
+    }
     if (count === 0 || busy) return;
     setProgress([0, count]);
     setReasons([]);
@@ -66,6 +108,12 @@ export function ImportPanel({ open, hidden, notice, onAdded, onError, onClose }:
     const files = [...event.dataTransfer.files];
     if (files.length === 0) return;
     event.preventDefault();
+    const ram = files.find((file) => RAM_FILE.test(file.name));
+    if (ram) {
+      const bytes = new Uint8Array(await ram.arrayBuffer());
+      await bring(() => dropRam([...bytes]));
+      return;
+    }
     const texts = await Promise.all(files.map((file) => file.text()));
     setText((now) => [now, ...texts].filter(Boolean).join("\n"));
   };
@@ -74,29 +122,48 @@ export function ImportPanel({ open, hidden, notice, onAdded, onError, onClose }:
     <>
       <div className={open ? "drawer open" : "drawer"} inert={!open}>
         <form id="import" onSubmit={(event) => void submit(event)}>
-          <div className={busy ? "sheet launching" : "sheet"}>
-            <textarea
-              ref={field}
-              className={hidden ? "masked" : undefined}
-              value={text}
-              placeholder={"Cookies or user:pass, one per line"}
-              aria-label="Cookies or user:pass, one per line"
-              autoComplete="off"
-              spellCheck={false}
-              readOnly={busy}
-              onChange={(event) => {
-                setText(event.target.value);
-                setReasons([]);
-              }}
-              onDrop={(event) => void drop(event)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !busy) onClose();
-                if (event.key === "Enter" && event.ctrlKey) {
-                  event.currentTarget.form?.requestSubmit();
-                }
-              }}
-            />
-          </div>
+          {asking ? (
+            <div
+              className="password"
+              onKeyDown={(event) => event.key === "Escape" && !busy && onClose()}
+            >
+              <PasswordField
+                label="Password of that file"
+                value={password}
+                shown={shown}
+                focus
+                onChange={(next) => {
+                  setPassword(next);
+                  setReasons([]);
+                }}
+                onShow={setShown}
+              />
+            </div>
+          ) : (
+            <div className={progress ? "sheet launching" : "sheet"}>
+              <textarea
+                ref={field}
+                className={hidden ? "masked" : undefined}
+                value={text}
+                placeholder={"Cookies or user:pass, one per line"}
+                aria-label="Cookies or user:pass, one per line"
+                autoComplete="off"
+                spellCheck={false}
+                readOnly={busy}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setReasons([]);
+                }}
+                onDrop={(event) => void drop(event)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && !busy) onClose();
+                  if (event.key === "Enter" && event.ctrlKey) {
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
+              />
+            </div>
+          )}
           {reasons.map((reason) => (
             <p key={reason} className="failed">
               {reason}
@@ -115,10 +182,25 @@ export function ImportPanel({ open, hidden, notice, onAdded, onError, onClose }:
               <button type="button" onClick={onClose}>
                 Cancel
               </button>
-              <button type="submit" form="import" disabled={count === 0}>
-                {count > 1 ? `Add ${count}` : "Add"}
+              <button
+                type="submit"
+                form="import"
+                disabled={busy || (asking ? !password : count === 0)}
+              >
+                {!asking && count > 1 ? `Add ${count}` : "Add"}
               </button>
               {notice}
+              {!asking && (
+                <button
+                  type="button"
+                  className="far"
+                  title="AccountData.json of Roblox Account Manager or a fork"
+                  disabled={busy}
+                  onClick={() => void bring(pickRam)}
+                >
+                  From RAM
+                </button>
+              )}
             </>
           )}
         </div>

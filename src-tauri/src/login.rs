@@ -59,6 +59,7 @@ pub async fn run<R: Runtime>(
     app: &AppHandle<R>,
     roblox: &Roblox,
     typed: Option<Typed>,
+    wants_password: bool,
 ) -> Result<(User, String, Option<String>)> {
     if let Some(open) = app.get_webview_window(WINDOW) {
         let _ = open.set_focus();
@@ -73,10 +74,11 @@ pub async fn run<R: Runtime>(
         .theme(Some(tauri::Theme::Dark))
         .incognito(true)
         .data_directory(data.clone())
+        .additional_browser_args(browser::ARGUMENTS)
         .on_navigation(is_roblox)
         .build()?;
 
-    let result = wait_for_user(app, &window, &address, roblox, typed).await;
+    let result = wait_for_user(app, &window, &address, roblox, typed, wants_password).await;
     let _ = window.destroy();
     while app.get_webview_window(WINDOW).is_some() {
         sleep(Duration::from_millis(50)).await;
@@ -91,6 +93,7 @@ async fn wait_for_user<R: Runtime>(
     address: &Url,
     roblox: &Roblox,
     mut to_type: Option<Typed>,
+    wants_password: bool,
 ) -> Result<(User, String, Option<String>)> {
     let mut rejected = String::new();
     let mut seen: Option<Typed> = None;
@@ -110,7 +113,7 @@ async fn wait_for_user<R: Runtime>(
                 to_type = None;
             }
         }
-        if let Some(typed) = typed_fields(window).await {
+        if wants_password && let Some(typed) = typed_fields(window).await {
             seen = Some(typed);
         }
         polls += 1;
@@ -184,7 +187,7 @@ pub async fn session_cookie<R: Runtime>(
         .map(|cookie| cookie.value().to_owned())
 }
 
-fn is_roblox(address: &Url) -> bool {
+pub fn is_roblox(address: &Url) -> bool {
     address.scheme() == "https"
         && address
             .host_str()

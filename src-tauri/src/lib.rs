@@ -21,6 +21,7 @@ mod login;
 mod pictures;
 mod prefs;
 mod queue;
+mod ram;
 mod roblox;
 mod seal;
 mod session;
@@ -58,6 +59,7 @@ use journal::News;
 use pictures::{Kind, Pictures};
 use prefs::{Game, Prefs, Saved, Settings};
 use queue::Queue;
+use ram::{Outcome, Source, Waiting};
 use roblox::{Roblox, ServerPage};
 use shape::Resizes;
 use signin::SignInFiles;
@@ -352,6 +354,21 @@ async fn import_accounts<R: Runtime>(app: AppHandle<R>, text: String) -> Result<
         added: report.added.into_iter().map(AccountView::from).collect(),
         failed: report.failed,
     })
+}
+
+#[tauri::command(async)]
+fn pick_ram<R: Runtime>(window: WebviewWindow<R>) -> Result<Option<Outcome>> {
+    ram::pick(&window)
+}
+
+#[tauri::command(async)]
+fn drop_ram<R: Runtime>(window: WebviewWindow<R>, file: Vec<u8>) -> Result<Outcome> {
+    ram::add(&window, Source::dropped(file), None)
+}
+
+#[tauri::command(async)]
+fn unlock_ram<R: Runtime>(window: WebviewWindow<R>, password: String) -> Result<Outcome> {
+    ram::unlock(&window, &password)
 }
 
 #[tauri::command]
@@ -799,6 +816,9 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         list_accounts,
         add_account,
         import_accounts,
+        pick_ram,
+        drop_ram,
+        unlock_ram,
         refresh_avatars,
         copy_from_accounts,
         terminate,
@@ -916,6 +936,7 @@ pub fn run() {
             app.manage(SignInFiles::new(&actions::roblox_folder(&handle)?));
             app.manage(Watch::default());
             app.manage(Picked::default());
+            app.manage(Waiting::default());
             app.manage(Updates::new(&handle));
             update::install_kept(&handle);
             let (queue, worker) = actions::queue(&handle);

@@ -36,6 +36,10 @@ pub struct Account {
 }
 
 impl Account {
+    pub fn new_tracker_id() -> u64 {
+        rand::random_range(100_000_000_000..1_000_000_000_000)
+    }
+
     pub fn group(&self) -> &str {
         match self.group.as_str() {
             "" => DEFAULT_GROUP,
@@ -195,7 +199,7 @@ impl Store {
                 .unwrap_or_else(|| {
                     accounts.push(Account {
                         user_id: user.id,
-                        tracker_id: rand::random_range(100_000_000_000..1_000_000_000_000),
+                        tracker_id: Account::new_tracker_id(),
                         ..Account::default()
                     });
                     accounts.len() - 1

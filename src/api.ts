@@ -231,6 +231,11 @@ export const joinDiscord = () => invoke<void>("join_discord");
 export const openFolder = (folder: "app" | "roblox_logs") =>
   invoke<void>("open_folder", { folder });
 
+export type Brought = { state: "password" } | { state: "done"; added: number; known: number };
+export const pickRam = () => invoke<Brought | null>("pick_ram");
+export const dropRam = (file: number[]) => invoke<Brought>("drop_ram", { file });
+export const unlockRam = (password: string) => invoke<Brought>("unlock_ram", { password });
+
 export const saveBackup = (password: string) =>
   invoke<number | null>("save_backup", { password });
 export const pickBackup = () => invoke<string | null>("pick_backup");

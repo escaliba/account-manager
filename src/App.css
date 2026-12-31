@@ -849,6 +849,11 @@ h3 {
   padding-inline: 0;
 }
 
+.actions .far {
+  width: 86px;
+  margin-left: auto;
+}
+
 .actions p {
   flex: 1;
   min-width: 0;

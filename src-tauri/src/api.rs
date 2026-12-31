@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Query, State};
@@ -9,6 +10,7 @@ use serde_json::json;
 use tauri::async_runtime::{JoinHandle, spawn};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::net::TcpListener;
+use tokio::time::sleep;
 
 use crate::actions;
 use crate::error::{Error, Result};
@@ -16,6 +18,10 @@ use crate::journal;
 use crate::prefs::{Prefs, Settings};
 use crate::store::{Account, Store};
 use crate::target::{Target, is_code};
+
+// wrong passwords wait in line, so guessing takes forever
+static WRONG_PASSWORD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+const WRONG_PASSWORD_WAIT: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
 pub struct Api {
@@ -148,6 +154,8 @@ async fn answer<R: Runtime>(
         return Ok(done("true"));
     }
     if !settings.api || !same(text("password"), &settings.api_password) {
+        let _turn = WRONG_PASSWORD.lock().await;
+        sleep(WRONG_PASSWORD_WAIT).await;
         return Ok(reply(StatusCode::UNAUTHORIZED, "Invalid Password"));
     }
 

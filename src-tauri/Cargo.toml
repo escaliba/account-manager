@@ -1,6 +1,6 @@
 [package]
 name = "account-manager"
-version = "0.14.1"
+version = "0.15.0"
 description = "Personal Roblox account manager"
 edition = "2024"
 
@@ -30,6 +30,7 @@ windows = { version = "0.101.0", features = ["Security_Credentials_UI", "Securit
 reqwest = { version = "0.13.6", default-features = false, features = ["json", "native-tls", "http2", "system-proxy"] }
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["native-tls", "system-proxy"] }
 rfd = { version = "0.18.0", default-features = false }
+crypto_secretbox = "0.1.1"
 
 [profile.release]
 codegen-units = 1

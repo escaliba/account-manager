@@ -238,7 +238,14 @@ impl Prefs {
             }
             saved.looks.add(looks.own);
             if everything {
-                saved.settings = settings;
+                // a file from someone else mustn't open the API or change how Roblox starts
+                let own = std::mem::take(&mut saved.settings);
+                saved.settings = Settings {
+                    api: own.api,
+                    api_password: own.api_password,
+                    launch_arguments: own.launch_arguments,
+                    ..settings
+                };
                 saved.recent = other.recent;
                 saved.looks.chosen = looks.chosen;
                 saved.looks.ground = looks.ground;
@@ -417,5 +424,21 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), before);
         let saved = prefs.get().unwrap();
         assert_eq!(saved.favorites[0].name.as_deref(), Some("Crossroads"));
+    }
+
+    #[test]
+    fn a_backup_cannot_open_the_api() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefs = Prefs::open(folder.path().join("settings.dat"));
+        let own = prefs.settings().api_password;
+        let mut other = Saved::default();
+        other.settings.api = true;
+        other.settings.api_password = "known-to-them".into();
+        other.settings.launch_arguments = "channel:zlive".into();
+        other.settings.fps = 77;
+        prefs.bring_in(other, true).unwrap();
+        let now = prefs.settings();
+        assert_eq!((now.api, now.api_password, now.fps), (false, own, 77));
+        assert_eq!(now.launch_arguments, "");
     }
 }

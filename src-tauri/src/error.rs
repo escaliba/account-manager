@@ -78,6 +78,10 @@ pub enum Error {
     NotBackup,
     #[error("Can't read that file: {0}")]
     BackupUnreadable(String),
+    #[error("There are no accounts in that file")]
+    NoAccountsInFile,
+    #[error("That file only opens on the PC it was made on")]
+    OtherPc,
     #[error("{0} should look like key:value or key=value")]
     BadArgument(String),
     #[error("{0} is set by the app itself")]

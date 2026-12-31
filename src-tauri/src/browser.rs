@@ -8,11 +8,13 @@ use tokio::time::sleep;
 use url::Url;
 
 use crate::error::Result;
-use crate::login::session_cookie;
+use crate::login::{is_roblox, session_cookie};
 use crate::roblox::{COOKIE_NAME, Roblox};
 use crate::store::{Account, Store};
 use crate::watch::Watch;
 
+// without these Tauri also switches SmartScreen off
+pub const ARGUMENTS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 const HOME: &str = "https://www.roblox.com/home";
 const CHECK: Duration = Duration::from_secs(5);
 const CLEAN_TRIES: usize = 20;
@@ -32,12 +34,17 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, account: Account) -> Result<()> {
     let home = Url::parse(HOME).expect("the home address is valid");
     // private windows sharing a folder also share cookies, so each one gets its own
     let data = folder(app)?.join(format!("{}-{}", account.user_id, rand::random::<u32>()));
+    let username = account.username.clone();
     let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(blank))
         .title(&account.username)
         .inner_size(1100.0, 760.0)
         .theme(Some(Theme::Dark))
         .incognito(true)
         .data_directory(data.clone())
+        .additional_browser_args(ARGUMENTS)
+        .on_page_load(move |window, page| {
+            let _ = window.set_title(&title(&username, page.url()));
+        })
         .build()?;
     window.set_cookie(login_cookie(&account.cookie))?;
     window.navigate(home.clone())?;
@@ -94,6 +101,14 @@ pub fn close<R: Runtime>(app: &AppHandle<R>, user_ids: &[u64]) {
     }
 }
 
+// there's no address bar, so a page that only looks like Roblox has to stand out
+fn title(username: &str, address: &Url) -> String {
+    match address.host_str().filter(|_| !is_roblox(address)) {
+        Some(host) => format!("{host}, not Roblox ({username})"),
+        None => username.to_owned(),
+    }
+}
+
 fn label(user_id: u64) -> String {
     format!("browser-{user_id}")
 }
@@ -111,6 +126,17 @@ fn login_cookie(value: &str) -> Cookie<'static> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn other_sites_show_in_the_title() {
+        let title = |address: &str| title("Name", &Url::parse(address).unwrap());
+        assert_eq!(title("about:blank"), "Name");
+        assert_eq!(title("https://www.roblox.com/home"), "Name");
+        assert_eq!(
+            title("https://roblox.com.evil.example/login"),
+            "roblox.com.evil.example, not Roblox (Name)"
+        );
+    }
 
     #[test]
     fn the_login_covers_every_roblox_site() {

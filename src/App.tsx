@@ -428,6 +428,13 @@ export default function App() {
     send("follow", ids, (left, force) => follow(left, username, force));
   };
 
+  const brought = async (fresh: number, known: number) => {
+    await refresh();
+    checkStatus();
+    updateAvatars();
+    say(known > 0 ? `Added ${fresh}, ${known} already here` : `Added ${fresh}`);
+  };
+
   const added = async (fresh: Account[]) => {
     const ids = new Set(fresh.map((account) => account.user_id));
     const again = accounts.filter((account) => ids.has(account.user_id)).length === ids.size;
@@ -812,6 +819,7 @@ export default function App() {
                 hidden={hidden}
                 notice={message}
                 onAdded={added}
+                onBrought={brought}
                 onError={complain}
                 onClose={closeImport}
               />
@@ -824,7 +832,13 @@ export default function App() {
                   >
                     {busy === "login" ? "Waiting" : "Log in"}
                   </button>
-                  <button type="button" onClick={() => setImporting(true)}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotice(null);
+                      setImporting(true);
+                    }}
+                  >
                     Import
                   </button>
                   {message}

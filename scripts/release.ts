@@ -28,15 +28,22 @@ await $`git fetch -q origin main`;
 const commit = (await $`git rev-parse HEAD`.text()).trim();
 if (commit !== (await $`git rev-parse origin/main`.text()).trim()) stop("Push first");
 
-await $`bun run tauri build --bundles nsis`.env({
+const unsigned = JSON.stringify({ bundle: { createUpdaterArtifacts: false } });
+await $`bun run tauri build --bundles nsis --config ${unsigned}`.env({
   ...process.env,
-  TAURI_SIGNING_PRIVATE_KEY: readFileSync(KEY, "utf8"),
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "",
+  // file paths end up in the exe, and they have the Windows user name in them
+  CARGO_ENCODED_RUSTFLAGS: `--remap-path-prefix=${homedir()}=~`,
 });
 
 const bundle = join(ROOT, "src-tauri/target/release/bundle");
 const built = join(bundle, "nsis", `${productName}_${version}_x64-setup.exe`);
 const out = join(bundle, "github");
+// apart from the build, so none of the packages used there can read the key
+await $`bun run tauri signer sign --app-version ${version} ${built}`.env({
+  ...process.env,
+  TAURI_SIGNING_PRIVATE_KEY_PATH: KEY,
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "",
+});
 const name = `Account-Manager-${version}-setup.exe`;
 mkdirSync(out, { recursive: true });
 copyFileSync(built, join(out, name));
