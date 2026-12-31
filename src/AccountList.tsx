@@ -29,7 +29,7 @@ interface Props {
   selected: ReadonlySet<number>;
   searching: boolean;
   hidden: boolean;
-  nameOf: (account: Account) => string;
+  nameOf: (account: Named) => string;
   empty: string | null;
   names: string[];
   folded: string[];
@@ -173,8 +173,9 @@ export function AccountList(props: Props) {
     </span>
   );
 
-  const sealed = ({ user_id, username }: Named) => {
-    const name = hidden ? "Hidden" : username;
+  const sealed = (account: Named) => {
+    const { user_id } = account;
+    const name = nameOf(account);
     return (
       <li key={user_id} role="presentation">
         <button

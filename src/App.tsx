@@ -20,6 +20,7 @@ import {
   type Listing,
   type Lock,
   type Looks,
+  type Named,
   type Progress,
   type Status,
   addByLogin,
@@ -347,9 +348,14 @@ export default function App() {
     () => arrange(accounts, guard, layout, query, sort as Sort),
     [accounts, guard, layout, query, sort],
   );
-  const names = useMemo(
-    () => arrange(accounts, guard, layout, "", "custom").map((group) => group.name),
+  const all = useMemo(
+    () => arrange(accounts, guard, layout, "", "custom"),
     [accounts, guard, layout],
+  );
+  const names = useMemo(() => all.map((group) => group.name), [all]);
+  const numbered = useMemo(
+    () => all.flatMap((it) => [...it.accounts, ...it.sealed]).map((it) => it.user_id),
+    [all],
   );
   const groupNames = useMemo(
     () => [...new Set(accounts.map((account) => account.group))].sort(),
@@ -362,14 +368,13 @@ export default function App() {
 
   const hidden = hide === "yes";
   useActivity();
-  useEffect(() => void hideNames(hidden), [hidden]);
+  useEffect(() => void hideNames(hidden, numbered), [hidden, numbered]);
   const nameOf = useCallback(
-    (account: Account) => {
-      if (!hidden) return account.username;
-      const place = accounts.findIndex((it) => it.user_id === account.user_id);
-      return account.alias || `Account ${place + 1}`;
+    ({ user_id, username, alias }: Named & { alias?: string }) => {
+      if (!hidden) return username;
+      return alias || `Account ${numbered.indexOf(user_id) + 1}`;
     },
-    [accounts, hidden],
+    [numbered, hidden],
   );
 
   const placeKey = info?.text ?? place.trim();
@@ -505,12 +510,9 @@ export default function App() {
   };
 
   const labelOf = (userId: number | null) => {
-    const account = accounts.find((it) => it.user_id === userId);
-    if (account) return nameOf(account);
     const locked = guard.groups.flatMap((group) => group.accounts);
-    const name = locked.find((it) => it.user_id === userId)?.username;
-    if (name) return hidden ? "Locked account" : name;
-    return "Unknown account";
+    const account = [...accounts, ...locked].find((it) => it.user_id === userId);
+    return account ? nameOf(account) : "Unknown account";
   };
   const whose = (userIds: number[]) => {
     if (userIds.length > 1) return `${userIds.length} accounts`;

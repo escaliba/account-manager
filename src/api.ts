@@ -231,7 +231,8 @@ export const findPlayer = (userIds: number[], place: string, username: string) =
 export const stopSearch = () => invoke<void>("stop_search");
 export const copyServer = (place: string, jobId: string, link: boolean) =>
   invoke<void>("copy_server", { place, jobId, link });
-export const hideNames = (hidden: boolean) => invoke<void>("hide_names", { hidden });
+export const hideNames = (hidden: boolean, order: number[]) =>
+  invoke<void>("hide_names", { hidden, order });
 export const terminate = (processIds: number[]) =>
   invoke<number>("terminate", { processIds });
 export const arrangeWindows = () => invoke<number>("arrange_windows");

@@ -586,8 +586,8 @@ fn copy_server(place: String, job_id: String, link: bool) -> Result<()> {
 }
 
 #[tauri::command]
-fn hide_names(watch: State<'_, Watch>, hidden: bool) {
-    watch.hide_names(hidden);
+fn hide_names(watch: State<'_, Watch>, hidden: bool, order: Vec<u64>) {
+    watch.hide_names(hidden, order);
 }
 
 #[tauri::command]

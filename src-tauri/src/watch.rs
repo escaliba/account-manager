@@ -244,6 +244,12 @@ impl Known {
     }
 }
 
+#[derive(Clone)]
+struct Names {
+    hidden: bool,
+    order: Vec<u64>,
+}
+
 #[derive(Default)]
 pub struct Watch {
     known: Mutex<HashMap<u64, Known>>,
@@ -251,7 +257,7 @@ pub struct Watch {
     launched_at: Mutex<Option<Instant>>,
     cookies: RwLock<()>,
     look_now: Notify,
-    names_hidden: Mutex<Option<bool>>,
+    names: Mutex<Option<Names>>,
     named_as_hidden: Mutex<Option<bool>>,
     open: Mutex<Vec<Client>>,
     used_at: Mutex<Option<Instant>>,
@@ -322,8 +328,8 @@ impl Watch {
             .collect()
     }
 
-    pub fn hide_names(&self, hidden: bool) {
-        *held(&self.names_hidden) = Some(hidden);
+    pub fn hide_names(&self, hidden: bool, order: Vec<u64>) {
+        *held(&self.names) = Some(Names { hidden, order });
     }
 
     pub fn look_soon(&self) {
@@ -400,7 +406,8 @@ fn tick<R: Runtime>(app: &AppHandle<R>) -> Vec<u64> {
         let store = app.state::<Store>();
         (store.in_memory(), store.is_locked())
     };
-    let hidden = held(&watch.names_hidden).filter(|_| settings.name_windows);
+    let names = held(&watch.names).clone().filter(|_| settings.name_windows);
+    let hidden = names.as_ref().map(|it| it.hidden);
     let same_names = std::mem::replace(&mut *held(&watch.named_as_hidden), hidden) == hidden;
     let mut titles = match locked && same_names {
         true => held(&watch.titles).given_to(&clients),
@@ -411,12 +418,12 @@ fn tick<R: Runtime>(app: &AppHandle<R>) -> Vec<u64> {
     if !locked {
         known.retain(|user_id, _| accounts.iter().any(|it| it.user_id == *user_id));
     }
-    for (place, account) in accounts.iter().enumerate() {
+    for account in &accounts {
         let own = clients
             .iter()
             .filter(|client| client.tracker_id == account.tracker_id);
-        if let Some(hidden) = hidden {
-            let title = title(account, place, hidden);
+        if let Some(names) = &names {
+            let title = names.title(account);
             titles.extend(own.clone().map(|it| (it.process_id, title.clone())));
         }
         let person = known.entry(account.user_id).or_default();
@@ -431,11 +438,18 @@ fn tick<R: Runtime>(app: &AppHandle<R>) -> Vec<u64> {
     due
 }
 
-fn title(account: &Account, place: usize, hidden: bool) -> String {
-    match (hidden, account.alias.as_str()) {
-        (false, _) => account.username.clone(),
-        (true, "") => format!("Account {}", place + 1),
-        (true, alias) => alias.to_owned(),
+impl Names {
+    fn title(&self, account: &Account) -> String {
+        if !self.hidden {
+            return account.username.clone();
+        }
+        if !account.alias.is_empty() {
+            return account.alias.clone();
+        }
+        match self.order.iter().position(|id| *id == account.user_id) {
+            Some(place) => format!("Account {}", place + 1),
+            None => "Account".into(),
+        }
     }
 }
 
@@ -815,11 +829,15 @@ mod tests {
     #[test]
     fn window_names_follow_the_hide_switch() {
         let mut account = Scene::new().account;
-        assert_eq!(title(&account, 2, false), "Name");
-        assert_eq!(title(&account, 2, true), "Account 3");
+        let called = |account: &Account, hidden| {
+            let order = vec![5, 6, 7];
+            Names { hidden, order }.title(account)
+        };
+        assert_eq!(called(&account, false), "Name");
+        assert_eq!(called(&account, true), "Account 3");
         account.alias = "druid".into();
-        assert_eq!(title(&account, 2, false), "Name");
-        assert_eq!(title(&account, 2, true), "druid");
+        assert_eq!(called(&account, false), "Name");
+        assert_eq!(called(&account, true), "druid");
     }
 
     #[test]
