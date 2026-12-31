@@ -109,6 +109,7 @@ struct Status {
     api_port: Option<u16>,
     api_problem: Option<String>,
     live: HashMap<u64, Live>,
+    open: Vec<u64>,
 }
 
 #[derive(Serialize)]
@@ -347,6 +348,23 @@ fn copy_from_accounts(store: State<'_, Store>, user_ids: Vec<u64>, what: Detail)
 }
 
 #[tauri::command(async)]
+fn terminate(
+    store: State<'_, Store>,
+    watch: State<'_, Watch>,
+    user_ids: Vec<u64>,
+) -> Result<usize> {
+    let mut tracker_ids = store.tracker_ids();
+    tracker_ids.retain(|user_id, _| user_ids.contains(user_id));
+    let tracker_ids: Vec<u64> = tracker_ids.into_values().collect();
+    let closed = instance::close(&tracker_ids);
+    watch.look_soon();
+    match closed {
+        0 => Err(Error::NotClosed),
+        closed => Ok(closed),
+    }
+}
+
+#[tauri::command(async)]
 fn copy_api_password(prefs: State<'_, Prefs>) -> Result<()> {
     clipboard::copy(&prefs.get()?.settings.api_password, true).map_err(Error::Clipboard)
 }
@@ -481,10 +499,14 @@ fn status(
     watch: State<'_, Watch>,
 ) -> Status {
     let settings = prefs.settings();
+    let trackers = watch.open();
+    let mut open = store.tracker_ids();
+    open.retain(|_, tracker_id| trackers.contains(tracker_id));
     Status {
         multi: settings.multi,
         ready: locks.set(settings.multi),
-        running: watch.open(),
+        running: trackers.len(),
+        open: open.into_keys().collect(),
         api_port: settings.api.then_some(settings.api_port),
         api_problem: api.problem(),
         live: watch.live(settings.rejoin, &store.readable_ids()),
@@ -626,6 +648,7 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         import_accounts,
         refresh_avatars,
         copy_from_accounts,
+        terminate,
         copy_api_password,
         read_clipboard,
         edit_account,

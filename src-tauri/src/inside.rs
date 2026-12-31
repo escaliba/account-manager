@@ -18,6 +18,8 @@ const FIRST_LOCKED_FORMAT: &[u8] = b"AMLOCK1\0";
 pub struct Named {
     pub user_id: u64,
     pub username: String,
+    #[serde(default)]
+    pub tracker_id: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -160,6 +162,7 @@ impl Inside {
                 .map(|it| Named {
                     user_id: it.user_id,
                     username: it.username.clone(),
+                    tracker_id: it.tracker_id,
                 })
                 .collect()
         };
@@ -264,8 +267,11 @@ impl Inside {
                 let Some(plain) = seal::unlock(&sealed.envelope, &key) else {
                     return Ok(Opened::WrongKey);
                 };
-                // before 0.7 only the number of accounts was saved
-                if sealed.groups.iter().any(|it| it.accounts.len() < it.count) {
+                // before 0.7 only the number of accounts was saved, before 0.9 no tracker
+                let lacks = |it: &Group| {
+                    it.accounts.len() < it.count || it.accounts.iter().any(|it| it.tracker_id == 0)
+                };
+                if sealed.groups.iter().any(lacks) {
                     opened = Opened::Outdated;
                 }
                 let secret = secret(&plain)?;

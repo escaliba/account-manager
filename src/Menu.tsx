@@ -171,7 +171,9 @@ function Branch({ label, children }: { label: string; children: ReactNode }) {
 interface AccountMenuProps {
   at: Point;
   accounts: Account[];
+  open: number;
   onJoin: () => void;
+  onTerminate: () => void;
   onBrowser: () => void;
   onCopy: (what: Detail, label: string) => void;
   onRemove: () => void;
@@ -179,7 +181,7 @@ interface AccountMenuProps {
 }
 
 export function AccountMenu(props: AccountMenuProps) {
-  const { at, accounts, onJoin, onBrowser, onCopy, onRemove, onClose } = props;
+  const { at, accounts, open, onJoin, onTerminate, onBrowser, onCopy, onRemove, onClose } = props;
   const { sure, ask, confirm } = useSure();
   const several = accounts.length > 1 ? ` ${accounts.length}` : "";
   const known = accounts.some((account) => account.has_password);
@@ -210,6 +212,20 @@ export function AccountMenu(props: AccountMenuProps) {
         {secret.map(copy)}
       </Branch>
       <hr />
+      {open > 0 && (
+        <button
+          type="button"
+          role="menuitem"
+          className="danger"
+          title="Close Roblox for this account"
+          onClick={() => {
+            onTerminate();
+            onClose();
+          }}
+        >
+          {accounts.length > 1 ? `Terminate ${open}` : "Terminate"}
+        </button>
+      )}
       <button
         type="button"
         role="menuitem"
@@ -230,17 +246,21 @@ export function AccountMenu(props: AccountMenuProps) {
 
 interface SealedMenuProps {
   at: Point;
+  open: boolean;
+  onTerminate: () => void;
   onUnlock: () => void;
   onCopy: (what: Detail, label: string) => void;
   onClose: () => void;
 }
 
-export function SealedMenu({ at, onUnlock, onCopy, onClose }: SealedMenuProps) {
-  const item = (label: string, act: () => void) => (
+export function SealedMenu(props: SealedMenuProps) {
+  const { at, open, onTerminate, onUnlock, onCopy, onClose } = props;
+  const item = (label: string, act: () => void, look?: string) => (
     <button
       key={label}
       type="button"
       role="menuitem"
+      className={look}
       onClick={() => {
         act();
         onClose();
@@ -255,6 +275,12 @@ export function SealedMenu({ at, onUnlock, onCopy, onClose }: SealedMenuProps) {
       {item("Unlock", onUnlock)}
       <hr />
       {PLAIN.map(([what, label]) => item(`Copy ${lower(label)}`, () => onCopy(what, label)))}
+      {open && (
+        <>
+          <hr />
+          {item("Terminate", onTerminate, "danger")}
+        </>
+      )}
     </Menu>
   );
 }

@@ -20,6 +20,8 @@ pub enum Error {
     RobloxMissing,
     #[error("Roblox didn't start: {0}")]
     Launch(windows::core::Error),
+    #[error("Couldn't close Roblox")]
+    NotClosed,
     #[error("Not a place ID or game link")]
     BadPlace,
     #[error("Not a job ID")]

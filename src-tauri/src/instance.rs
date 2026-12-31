@@ -85,14 +85,14 @@ fn clients_named(name: &str) -> Vec<Client> {
         .collect()
 }
 
-pub fn close(tracker_id: u64) -> usize {
-    close_named(PLAYER, tracker_id)
+pub fn close(tracker_ids: &[u64]) -> usize {
+    close_named(PLAYER, tracker_ids)
 }
 
-fn close_named(name: &str, tracker_id: u64) -> usize {
+fn close_named(name: &str, tracker_ids: &[u64]) -> usize {
     clients_named(name)
         .iter()
-        .filter(|client| client.tracker_id == tracker_id)
+        .filter(|client| tracker_ids.contains(&client.tracker_id))
         .filter(|client| end(client.process_id).is_ok())
         .count()
 }
@@ -248,10 +248,10 @@ mod tests {
             age.is_some_and(|age| age < Duration::from_secs(20)),
             "{age:?}"
         );
-        assert_eq!(close_named("cmd.exe", wanted), 1);
+        assert_eq!(close_named("cmd.exe", &[wanted]), 1);
         assert!(clients[0].wait().is_ok());
         assert!(clients[1].try_wait().unwrap().is_none());
-        assert_eq!(close_named("cmd.exe", wanted), 0);
+        assert_eq!(close_named("cmd.exe", &[wanted]), 0);
         clients[1].kill().unwrap();
         clients[1].wait().unwrap();
     }

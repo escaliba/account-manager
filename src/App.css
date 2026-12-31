@@ -1011,6 +1011,15 @@ h3 {
   outline: none;
 }
 
+.menu button.danger {
+  color: #f0858b;
+}
+
+.menu button.danger:is(:hover, :focus-visible):enabled {
+  background: rgb(201 48 58 / 22%);
+  color: #ffa3a8;
+}
+
 .menu button:disabled {
   opacity: 0.4;
 }
@@ -1095,6 +1104,7 @@ h3 {
 }
 
 footer {
+  position: relative;
   display: flex;
   gap: 18px;
   padding: 10px 16px 12px;
@@ -1102,7 +1112,7 @@ footer {
   font-size: 13px;
 }
 
-footer span:not(.count, .failed)::before {
+footer span:not(.count, .failed, .launches)::before {
   display: inline-block;
   width: 5px;
   height: 5px;
@@ -1118,8 +1128,23 @@ footer span.ready:not(.count)::before {
   background: #fff;
 }
 
+footer.launching::after {
+  bottom: 0;
+  height: 2px;
+  animation-duration: 1.4s;
+}
+
+.launches {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .count {
-  margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
 

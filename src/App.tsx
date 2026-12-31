@@ -39,6 +39,7 @@ import {
   setLayout as saveLayout,
   start,
   stopLaunches,
+  terminate,
 } from "./api";
 import { type Group, SORTS, type Sort, arrange, moved } from "./arrange";
 import { Details } from "./Details";
@@ -437,6 +438,26 @@ export default function App() {
     await refresh();
   };
 
+  const whose = (userIds: number[]) => {
+    if (userIds.length > 1) return `${userIds.length} accounts`;
+    const account = accounts.find((it) => it.user_id === userIds[0]);
+    if (account) return nameOf(account);
+    const locked = guard.groups.flatMap((group) => group.accounts);
+    const name = locked.find((it) => it.user_id === userIds[0])?.username;
+    return (!hidden && name) || "an account";
+  };
+  const isOpen = (userId: number) => status?.open.includes(userId) ?? false;
+  const running = picked.map((account) => account.user_id).filter(isOpen);
+  const closeRoblox = async (userIds: number[]) => {
+    try {
+      const count = await terminate(userIds);
+      say(`Terminated ${count > 1 ? `${count} instances` : whose(userIds)}`);
+    } catch (error) {
+      complain(error);
+    }
+    checkStatus();
+  };
+
   const remove = async () => {
     const names = picked.length === 1 ? nameOf(picked[0]) : `${picked.length} accounts`;
     try {
@@ -573,6 +594,24 @@ export default function App() {
     const rest = all.length > sure.length ? `, and ${all.length - sure.length} can't be checked` : "";
     return `${who} ${many ? "are" : "is"} in ${where} elsewhere${rest}. Joining disconnects them.`;
   };
+
+  const launchesIn = (state: Progress["state"]) =>
+    Object.values(progress).flatMap((it) => (it.state === state ? [it.user_id] : []));
+  const [launching, limited, waiting, done, stopped] = (
+    ["launching", "limited", "waiting", "done", "stopped"] as const
+  ).map(launchesIn);
+  const isLaunching = launching.length + limited.length + waiting.length > 0;
+  const launchText = isLaunching
+    ? [
+        launching.length > 0 && `Launching ${whose(launching)}`,
+        limited.length > 0 && "Rate limited, retrying",
+        waiting.length > 0 && `${waiting.length} waiting`,
+      ]
+        .filter(Boolean)
+        .join(", ")
+    : done.length > 0
+      ? `Launched ${whose(done)}`
+      : stopped.length > 0 && `Stopped ${whose(stopped)}`;
 
   const message = (
     <p role="status" className={notice?.failed ? "failed" : undefined}>
@@ -869,7 +908,7 @@ export default function App() {
       )}
 
       {stage !== "locked" && (
-        <footer>
+        <footer className={isLaunching ? "launching" : undefined}>
           <span className={status?.ready ? "ready" : undefined}>
             {status && !status.multi
               ? "Multi off"
@@ -883,6 +922,9 @@ export default function App() {
             </span>
           )}
           {view !== "accounts" && notice?.failed && <span className="failed">{notice.text}</span>}
+          <span role="status" className="launches">
+            {launchText}
+          </span>
           <span className="count">{status?.running ?? 0} open</span>
         </footer>
       )}
@@ -917,6 +959,8 @@ export default function App() {
       {sealedMenu && (
         <SealedMenu
           at={sealedMenu.at}
+          open={isOpen(sealedMenu.userId)}
+          onTerminate={() => void closeRoblox([sealedMenu.userId])}
           onUnlock={() => open(sealedMenu.userId)}
           onCopy={(what, label) => void copy([sealedMenu.userId], what, label)}
           onClose={closeSealedMenu}
@@ -926,6 +970,8 @@ export default function App() {
         <AccountMenu
           at={menu}
           accounts={picked}
+          open={running.length}
+          onTerminate={() => void closeRoblox(running)}
           onJoin={() => launch(picked.map((account) => account.user_id))}
           onBrowser={browse}
           onCopy={(what, label) =>

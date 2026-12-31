@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -114,6 +114,16 @@ impl Store {
     pub fn readable_ids(&self) -> HashSet<u64> {
         let ids = self.all().unwrap_or_default();
         ids.iter().map(|it| it.user_id).collect()
+    }
+
+    pub fn tracker_ids(&self) -> HashMap<u64, u64> {
+        let locked = self.lock_view().groups.into_iter();
+        let locked = locked.flat_map(|group| group.accounts);
+        let mut tracker_ids: HashMap<u64, u64> =
+            locked.map(|it| (it.user_id, it.tracker_id)).collect();
+        let open = self.all().unwrap_or_default();
+        tracker_ids.extend(open.iter().map(|it| (it.user_id, it.tracker_id)));
+        tracker_ids
     }
 
     pub fn check(&self, user_ids: &[u64]) -> Result<()> {
@@ -447,7 +457,6 @@ fn find(accounts: &mut [Account], user_id: u64) -> Result<&mut Account> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inside::Named;
     use crate::seal;
     use std::fs;
 
@@ -560,12 +569,10 @@ mod tests {
             .collect()
     }
 
-    fn named(ids: &[u64]) -> Vec<Named> {
-        let named = ids.iter().map(|id| Named {
-            user_id: *id,
-            username: format!("user{id}"),
-        });
-        named.collect()
+    fn names(group: &Group) -> Vec<&str> {
+        assert!(group.accounts.iter().all(|it| it.tracker_id > 0));
+        let names = group.accounts.iter().map(|it| it.username.as_str());
+        names.collect()
     }
 
     #[test]
@@ -586,7 +593,7 @@ mod tests {
         store.unlock(PASSWORD).unwrap();
         assert_eq!(order(&store), [1, 2, 3]);
         let again = reopen(&folder).lock_view().groups;
-        assert_eq!(again[0].accounts, named(&[2, 3]));
+        assert_eq!(names(&again[0]), ["user2", "user3"]);
     }
 
     #[test]
@@ -598,13 +605,11 @@ mod tests {
         assert!(matches!(store.get(2), Err(Error::UnknownAccount)));
         assert_eq!(store.in_memory().len(), 1);
         let view = store.lock_view();
-        let mains = Group {
-            name: "Mains".into(),
-            count: 2,
-            accounts: named(&[2, 3]),
-        };
         assert!(view.has_password && view.locked && !view.whole_app);
-        assert_eq!(view.groups, [mains]);
+        assert_eq!(view.groups.len(), 1);
+        assert!(view.groups[0].name == "Mains" && view.groups[0].count == 2);
+        assert_eq!(names(&view.groups[0]), ["user2", "user3"]);
+        let known = store.tracker_ids();
 
         store
             .edit(1, |account| account.description = "still works".into())
@@ -621,6 +626,10 @@ mod tests {
         assert_eq!(order(&store), [1, 2, 3]);
         assert_eq!(store.get(3).unwrap().cookie, "cookie-3");
         assert_eq!(store.get(1).unwrap().description, "still works");
+        assert!(known.len() == 3 && known[&2] == store.get(2).unwrap().tracker_id);
+        store.lock_whole_app(true).unwrap();
+        store.lock(Part::App).unwrap();
+        assert!(store.tracker_ids().is_empty());
     }
 
     #[test]
@@ -811,7 +820,7 @@ mod tests {
             store.unlock(PASSWORD).unwrap();
             let view = store.lock_view();
             assert!(!view.app_locked && view.locked && view.whole_app);
-            assert_eq!(view.groups[0].accounts, named(&[2, 3]));
+            assert_eq!(names(&view.groups[0]), ["user2", "user3"]);
             assert_eq!(order(&store), [1]);
             store.let_go(Part::Groups).unwrap();
             assert_eq!(store.in_memory().len(), 1);

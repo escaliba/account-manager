@@ -34,6 +34,7 @@
     "allow-servers",
     "allow-hide-names",
     "allow-copy-from-accounts",
+    "allow-terminate",
     "allow-copy-api-password",
     "allow-read-clipboard",
     "allow-status",

@@ -4,15 +4,6 @@ import { type Group, moved } from "./arrange";
 import { Icon } from "./Icon";
 import type { Point } from "./Menu";
 
-const STATES: Record<Progress["state"], string> = {
-  waiting: "Waiting",
-  launching: "Launching",
-  limited: "Rate limited, retrying",
-  done: "Launched",
-  failed: "Failed",
-  stopped: "Stopped",
-};
-
 const DOING: Record<Live["state"], string> = {
   unknown: "Status unknown",
   offline: "Offline",
@@ -204,18 +195,14 @@ export function AccountList(props: Props) {
     const id = account.user_id;
     const now = progress[id];
     const doing = live[id];
-    const problem = (now?.state === "failed" && now.message) || (!now && doing?.note);
-    const marks = [
-      now?.state === "launching" && "launching",
-      drop?.before === id && drop.group === account.group && "drop",
-    ].filter(Boolean);
+    const problem = now ? now.state === "failed" && (now.message ?? "Failed") : doing?.note;
     return (
       <li
         key={id}
         id={`account-${id}`}
         role="option"
         aria-selected={selected.has(id)}
-        className={marks.join(" ") || undefined}
+        className={drop?.before === id && drop.group === account.group ? "drop" : undefined}
         title={describe(doing) ?? undefined}
         draggable
         onDragStart={(event) => {
@@ -248,12 +235,8 @@ export function AccountList(props: Props) {
           {!hidden && account.alias && <i>{account.alias}</i>}
         </span>
         <span className="note">
-          {problem ? (
-            <span className="failed">{problem}</span>
-          ) : (
-            now && <span>{STATES[now.state]}</span>
-          )}
-          {(!now || now.state === "failed") && account.description}
+          {problem && <span className="failed">{problem}</span>}
+          {account.description}
         </span>
       </li>
     );

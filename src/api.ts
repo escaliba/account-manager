@@ -69,6 +69,7 @@ export interface Status {
   api_port: number | null;
   api_problem: string | null;
   live: Record<string, Live>;
+  open: number[];
 }
 
 export interface Live {
@@ -157,6 +158,7 @@ export const follow = (userIds: number[], username: string, force: boolean) =>
 export const loadServers = (place: string, fullest: boolean, cursor: string | null) =>
   invoke<{ servers: Server[]; next: string | null }>("servers", { place, fullest, cursor });
 export const hideNames = (hidden: boolean) => invoke<void>("hide_names", { hidden });
+export const terminate = (userIds: number[]) => invoke<number>("terminate", { userIds });
 export const stopLaunches = () => invoke<void>("stop_launches");
 export const openBrowser = (userIds: number[]) => invoke<void>("open_browser", { userIds });
 

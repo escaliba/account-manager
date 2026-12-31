@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -236,7 +235,7 @@ pub struct Watch {
     look_now: Notify,
     names_hidden: Mutex<Option<bool>>,
     named_as_hidden: Mutex<Option<bool>>,
-    open: AtomicUsize,
+    open: Mutex<Vec<u64>>,
     used_at: Mutex<Option<Instant>>,
 }
 
@@ -259,8 +258,8 @@ impl Watch {
         held(&self.launched_at).is_some_and(|at| now < at + STARTING)
     }
 
-    pub fn open(&self) -> usize {
-        self.open.load(Ordering::Relaxed)
+    pub fn open(&self) -> Vec<u64> {
+        held(&self.open).clone()
     }
 
     pub fn used(&self) {
@@ -350,7 +349,7 @@ fn tick<R: Runtime>(app: &AppHandle<R>) -> Vec<u64> {
     let watch = app.state::<Watch>();
     let settings = app.state::<Prefs>().settings();
     let clients = instance::clients();
-    watch.open.store(clients.len(), Ordering::Relaxed);
+    *held(&watch.open) = clients.iter().map(|it| it.tracker_id).collect();
     app.state::<SignInFiles>()
         .hold(settings.multi && (watch.is_starting(now) || !clients.is_empty()));
     locking::lock_if_unused(app, &settings, &clients);
