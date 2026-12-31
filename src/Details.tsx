@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Account } from "./api";
+import { useSure } from "./useSure";
 
 const SAVE_DELAY = 500;
 
@@ -21,7 +22,7 @@ interface Props {
 
 export function Details(props: Props) {
   const { accounts, groups, doing, nameOf, onEdit, onGroup, onBrowser, onRemove } = props;
-  const [confirming, setConfirming] = useState(false);
+  const { sure, ask, forget, confirm } = useSure();
   const none = accounts.length === 0;
   const only = accounts.length === 1 ? accounts[0] : null;
   const shared = accounts.every((account) => account.group === accounts[0].group);
@@ -44,18 +45,20 @@ export function Details(props: Props) {
         />
       </NotesFields>
       <div className="keys">
-        {confirming ? (
+        {sure ? (
           <>
-            <button type="button" onClick={() => setConfirming(false)}>
+            <button type="button" onClick={forget}>
               Keep
             </button>
             <button
               type="button"
               className="final"
-              onClick={() => {
-                setConfirming(false);
-                onRemove();
-              }}
+              onClick={() =>
+                confirm(() => {
+                  forget();
+                  onRemove();
+                })
+              }
             >
               {accounts.length > 1 ? `Remove ${accounts.length}` : "Remove"}
             </button>
@@ -65,7 +68,7 @@ export function Details(props: Props) {
             <button type="button" disabled={none} onClick={onBrowser}>
               Browser
             </button>
-            <button type="button" disabled={none} onClick={() => setConfirming(true)}>
+            <button type="button" disabled={none} onClick={ask}>
               Remove
             </button>
           </>

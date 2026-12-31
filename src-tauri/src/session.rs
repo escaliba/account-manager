@@ -5,6 +5,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 const SETTLING: Duration = Duration::from_secs(5);
 const TELEPORTING: Duration = Duration::from_secs(45);
+// Windows can date a new file a few milliseconds before the process that made it
+const CLOCK_SLACK: Duration = Duration::from_millis(500);
 const HEAD: u64 = 2 * 1024 * 1024;
 const MOST_AT_ONCE: u64 = 8 * 1024 * 1024;
 
@@ -171,7 +173,7 @@ fn find(folder: &Path, started: SystemTime, tracker_id: u64, user_id: u64) -> Op
                 && !name.contains("CrashHandler")
         })
         .filter_map(|entry| Some((entry.metadata().ok()?.created().ok()?, entry.path())))
-        .filter(|(created, _)| *created >= started)
+        .filter(|(created, _)| *created + CLOCK_SLACK >= started)
         .collect();
     logs.sort();
     let marks = [
@@ -179,6 +181,7 @@ fn find(folder: &Path, started: SystemTime, tracker_id: u64, user_id: u64) -> Op
         format!("userid:{user_id}"),
     ];
     logs.into_iter()
+        .rev()
         .map(|(_, log)| log)
         .find(|log| belongs(log, &marks))
 }
@@ -375,6 +378,8 @@ mod tests {
         let later = SystemTime::now() + Duration::from_secs(60);
         assert_eq!(find(folder.path(), later, 42, 7), None);
         let created = fs::metadata(&log).unwrap().created().unwrap();
-        assert_eq!(find(folder.path(), created, 42, 7), Some(log));
+        assert_eq!(find(folder.path(), created, 42, 7), Some(log.clone()));
+        let just_after = created + Duration::from_millis(16);
+        assert_eq!(find(folder.path(), just_after, 42, 7), Some(log));
     }
 }

@@ -1,5 +1,6 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { type Account, type Detail, readClipboard } from "./api";
+import { useSure } from "./useSure";
 
 const EDGE = 6;
 
@@ -99,7 +100,7 @@ interface AccountMenuProps {
 
 export function AccountMenu(props: AccountMenuProps) {
   const { at, accounts, onJoin, onBrowser, onCopy, onRemove, onClose } = props;
-  const [sure, setSure] = useState(false);
+  const { sure, ask, confirm } = useSure();
   const several = accounts.length > 1 ? ` ${accounts.length}` : "";
   const known = accounts.some((account) => account.has_password);
 
@@ -132,11 +133,12 @@ export function AccountMenu(props: AccountMenuProps) {
         type="button"
         role="menuitem"
         className={sure ? "final" : undefined}
-        onClick={(event) => {
-          if (!sure) return setSure(true);
-          if (event.detail > 1) return;
-          onRemove();
-          onClose();
+        onClick={() => {
+          if (!sure) return ask();
+          confirm(() => {
+            onRemove();
+            onClose();
+          });
         }}
       >
         {sure ? `Really remove${several}` : `Remove${several}`}

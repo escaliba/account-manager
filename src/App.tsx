@@ -595,7 +595,7 @@ export default function App() {
                   />
                   <button
                     type="button"
-                    className="bare"
+                    className="bare shuffle"
                     aria-label="Random server"
                     aria-pressed={shuffling}
                     title={shuffling ? "Random server on" : "Random server for each account"}
