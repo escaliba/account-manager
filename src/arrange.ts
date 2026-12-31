@@ -50,18 +50,17 @@ export function arrange(
     if (group) group.push(account);
     else groups.set(account.group, [account]);
   }
-  const guarded = lock.whole_app ? [] : lock.groups;
   const readable = [...groups].map(
     ([name, members]): Group => ({
       name,
       accounts: members.sort(ORDER[sort]),
       sealed: [],
       count: members.length,
-      lock: !lock.locked && guarded.some((group) => group.name === name) ? "open" : "none",
+      lock: !lock.locked && lock.groups.some((group) => group.name === name) ? "open" : "none",
     }),
   );
   const shut: Group[] = [];
-  for (const { name, count, accounts: named } of lock.locked ? guarded : []) {
+  for (const { name, count, accounts: named } of lock.locked ? lock.groups : []) {
     const sealed = named.filter(({ username }) => {
       const text = `${username}\n${name}`.toLowerCase();
       return words.every((word) => text.includes(word));

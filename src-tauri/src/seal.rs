@@ -1,6 +1,7 @@
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::Aead;
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 type Outcome<T> = std::result::Result<T, String>;
@@ -42,6 +43,21 @@ impl Key {
         }
     }
 
+    // the way back doesn't exist, so an open app can't open its locked groups
+    pub fn for_app(&self) -> Self {
+        let digest = Sha256::new()
+            .chain_update(b"account manager: app lock")
+            .chain_update(self.secret.as_slice());
+        Self {
+            salt: self.salt,
+            secret: Zeroizing::new(digest.finalize().into()),
+        }
+    }
+
+    pub fn again(&self, password: &str) -> Option<Self> {
+        Self::derive(password, self.salt).ok()
+    }
+
     pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
         Zeroizing::new([&self.salt[..], &self.secret[..]].concat())
     }
@@ -60,7 +76,7 @@ impl Key {
     }
 
     pub fn belongs_to(&self, password: &str) -> bool {
-        Self::derive(password, self.salt).is_ok_and(|other| self.is(&other))
+        self.again(password).is_some_and(|other| self.is(&other))
     }
 
     fn cipher(&self) -> XChaCha20Poly1305 {
@@ -101,6 +117,19 @@ mod tests {
         assert!(open(&envelope, "").is_none());
         assert_eq!(*open(&envelope, "correct horse").unwrap(), b"cookie-value");
         assert!(key.belongs_to("correct horse") && !key.belongs_to("wrong horse"));
+    }
+
+    #[test]
+    fn the_key_of_the_app_does_not_open_a_group() {
+        let key = Key::new("correct horse").unwrap();
+        let (group, app) = (
+            lock(b"a", &key).unwrap(),
+            lock(b"b", &key.for_app()).unwrap(),
+        );
+        assert!(unlock(&group, &key.for_app()).is_none() && unlock(&app, &key).is_none());
+        let again = Key::of(&app, "correct horse").unwrap();
+        assert_eq!(*unlock(&app, &again.for_app()).unwrap(), b"b");
+        assert_eq!(*unlock(&group, &again).unwrap(), b"a");
     }
 
     #[test]

@@ -273,6 +273,7 @@ fn same(given: &str, expected: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inside::Part;
     use crate::roblox::User;
     use tauri::test::{MockRuntime, mock_app};
 
@@ -402,9 +403,9 @@ mod tests {
         let key = ("password", PASSWORD);
         let second = ("account", "Second");
         for running in [true, false] {
-            store.lock().unwrap();
+            store.lock(Part::Groups).unwrap();
             if !running {
-                store.let_go().unwrap();
+                store.let_go(Part::Groups).unwrap();
             }
             assert_eq!(ask(&app, "GetAccounts", &[key], "").await.1, "First");
             for method in ["LaunchAccount", "GetDescription", "SetAlias"] {

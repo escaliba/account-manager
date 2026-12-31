@@ -513,7 +513,7 @@ fn game_invite(shared: Shared) -> Option<Target> {
 }
 
 pub fn clean_cookie(pasted: &str) -> Option<String> {
-    let text = pasted.trim().trim_matches(['"', '\'']);
+    let text = pasted.trim().trim_matches(['"', '\'', '|', '`']);
     let value = text
         .strip_prefix(COOKIE_NAME)
         .and_then(|rest| rest.trim_start().strip_prefix('='))
@@ -593,6 +593,8 @@ mod tests {
             cookie.clone(),
             format!("  {cookie}\r\n"),
             format!("\"{cookie}\""),
+            format!("||{cookie}||"),
+            format!("`{cookie}`"),
             format!("{COOKIE_NAME}={cookie};"),
         ] {
             assert_eq!(clean_cookie(&pasted), Some(cookie.clone()), "{pasted}");

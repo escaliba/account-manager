@@ -42,7 +42,7 @@ use windows::core::{HSTRING, w};
 
 use api::Api;
 use error::{Error, Result};
-use inside::Layout;
+use inside::{Layout, Part};
 use instance::Locks;
 use pictures::{Kind, Pictures};
 use prefs::{Game, Prefs, Saved, Settings};
@@ -246,8 +246,12 @@ fn set_layout(store: State<'_, Store>, layout: Layout) -> Result<()> {
 }
 
 #[tauri::command(async)]
-fn lock<R: Runtime>(app: AppHandle<R>) -> Result<()> {
-    locking::lock(&app, &instance::clients())
+fn lock<R: Runtime>(app: AppHandle<R>, only_groups: bool) -> Result<()> {
+    let part = match only_groups {
+        true => Part::Groups,
+        false => Part::App,
+    };
+    locking::lock(&app, part, &instance::clients())
 }
 
 #[tauri::command]

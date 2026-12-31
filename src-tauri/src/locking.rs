@@ -4,6 +4,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::browser;
 use crate::error::Result;
+use crate::inside::Part;
 use crate::instance::Client;
 use crate::login;
 use crate::prefs::{Prefs, Settings};
@@ -11,19 +12,20 @@ use crate::queue::Queue;
 use crate::store::Store;
 use crate::watch::Watch;
 
-pub fn lock<R: Runtime>(app: &AppHandle<R>, clients: &[Client]) -> Result<()> {
+pub fn lock<R: Runtime>(app: &AppHandle<R>, part: Part, clients: &[Client]) -> Result<()> {
     let store = app.state::<Store>();
     if !store.can_lock() {
         return Ok(());
     }
-    let secret = store.secret_ids();
+    let secret = store.ids_in(part);
     browser::close(app, &secret);
     if let Some(login) = app.get_webview_window(login::WINDOW)
+        && part == Part::App
         && store.lock_view().whole_app
     {
         let _ = login.destroy();
     }
-    store.lock()?;
+    store.lock(part)?;
     app.state::<Watch>().forget_presence(&secret);
     settle(app, clients);
     let _ = app.emit_to("main", "locked", ());
@@ -39,17 +41,23 @@ pub fn lock_if_unused<R: Runtime>(app: &AppHandle<R>, settings: &Settings, clien
     }
     let limit = Duration::from_secs(60 * u64::from(settings.auto_lock_after));
     if settings.auto_lock && watch.unused_for(Instant::now()) >= limit {
-        let _ = lock(app, clients);
+        let _ = lock(app, Part::App, clients);
     }
 }
 
 pub fn settle<R: Runtime>(app: &AppHandle<R>, clients: &[Client]) {
+    for part in [Part::Groups, Part::App] {
+        settle_part(app, part, clients);
+    }
+}
+
+fn settle_part<R: Runtime>(app: &AppHandle<R>, part: Part, clients: &[Client]) {
     let store = app.state::<Store>();
-    if !store.is_held() {
+    if !store.is_held(part) {
         return;
     }
     let (queue, watch) = (app.state::<Queue>(), app.state::<Watch>());
-    let secret = store.secret_ids();
+    let secret = store.ids_in(part);
     let rejoins = app.state::<Prefs>().settings().rejoin;
     let still_open = || {
         let accounts = store.in_memory();
@@ -62,7 +70,7 @@ pub fn settle<R: Runtime>(app: &AppHandle<R>, clients: &[Client]) {
     }
     // a renewed cookie from a request still under way has to be saved before its account is dropped
     if let Some(_nobody) = watch.no_cookie_in_use() {
-        let _ = store.let_go();
+        let _ = store.let_go(part);
     }
 }
 
@@ -122,7 +130,7 @@ mod tests {
         let app = app(&folder, false, |settings| settings.rejoin = true);
         let store = app.state::<Store>();
         let clients = [client_of(&app, 2)];
-        lock(&app, &clients).unwrap();
+        lock(&app, Part::App, &clients).unwrap();
         assert!(matches!(store.get(2), Err(Error::UnknownAccount)));
         assert_eq!(store.get_in_memory(2).unwrap().cookie, "cookie-2");
         settle(&app, &[]);
@@ -133,7 +141,7 @@ mod tests {
         let mut settings = prefs.settings();
         settings.rejoin = false;
         prefs.save_settings(settings).unwrap();
-        lock(&app, &clients).unwrap();
+        lock(&app, Part::App, &clients).unwrap();
         assert!(matches!(store.get_in_memory(2), Err(Error::Locked)));
         assert!(store.get(1).is_ok());
     }
@@ -144,16 +152,16 @@ mod tests {
         let app = app(&folder, true, |_| ());
         let (store, watch) = (app.state::<Store>(), app.state::<Watch>());
         let using = watch.use_cookie().await;
-        lock(&app, &[]).unwrap();
+        lock(&app, Part::App, &[]).unwrap();
         assert!(matches!(store.all(), Err(Error::Locked)));
         store
             .edit_in_memory(1, |account| account.cookie = "renewed".into())
             .unwrap();
         settle(&app, &[]);
-        assert!(store.is_held());
+        assert!(store.is_held(Part::App));
         drop(using);
         settle(&app, &[]);
-        assert!(!store.is_held() && store.is_locked());
+        assert!(!store.is_held(Part::App) && store.is_locked());
         store.unlock(PASSWORD).unwrap();
         assert_eq!(store.get(1).unwrap().cookie, "renewed");
     }

@@ -33,6 +33,7 @@ export interface Named {
 
 export interface Lock {
   has_password: boolean;
+  app_locked: boolean;
   locked: boolean;
   whole_app: boolean;
   groups: { name: string; count: number; accounts: Named[] }[];
@@ -122,7 +123,7 @@ export type Detail = "username" | "password" | "login" | "cookie" | "user_id" | 
 
 export const start = () => invoke<Start>("start");
 export const unlock = (password: string) => invoke<void>("unlock", { password });
-export const lock = () => invoke<void>("lock");
+export const lock = (onlyGroups = false) => invoke<void>("lock", { onlyGroups });
 export const hasHello = () => invoke<boolean>("has_hello");
 export const useHello = (wanted: boolean) => invoke<boolean>("use_hello", { wanted });
 export const unlockWithHello = () => invoke<boolean>("unlock_with_hello");

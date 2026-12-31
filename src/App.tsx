@@ -60,7 +60,14 @@ const NOTICE_TIME = 4000;
 const PROBLEM_TIME = 12000;
 const LOOKUP_DELAY = 350;
 const CANCEL_DELAY = 400;
-const NO_LOCK: Lock = { has_password: false, locked: false, whole_app: false, groups: [], hello: false };
+const NO_LOCK: Lock = {
+  has_password: false,
+  app_locked: false,
+  locked: false,
+  whole_app: false,
+  groups: [],
+  hello: false,
+};
 const NO_LAYOUT: Layout = { order: [], folded: [] };
 const OLD_FOLDED = "folded-groups";
 const SECRETS: Detail[] = ["password", "login", "cookie"];
@@ -120,7 +127,7 @@ export default function App() {
   }, []);
 
   const show = useCallback(({ accounts, lock, layout }: Listing) => {
-    const locked = lock.locked && lock.whole_app;
+    const locked = lock.app_locked;
     setAccounts(accounts);
     setGuard(lock);
     setLayout(layout);
@@ -153,7 +160,7 @@ export default function App() {
       setAvatars(saved.avatars);
       setGames(saved.games);
       if (saved.problem) complain(saved.problem);
-      if (saved.lock.locked && saved.lock.whole_app) return;
+      if (saved.lock.app_locked) return;
       updateAvatars();
       refreshGames().then(setGames, () => undefined);
     } catch (error) {
@@ -460,9 +467,6 @@ export default function App() {
   };
 
   const lockThis = async (group: string) => {
-    if (guard.whole_app) {
-      return complain('The whole app gets locked. Turn off "Ask for it on start" to lock one group.');
-    }
     if (!guard.has_password) {
       setToLock({ group });
       setView("settings");
@@ -471,7 +475,7 @@ export default function App() {
     const lockIt = async () => {
       try {
         await lockGroup(group, true);
-        await lockUp();
+        await lockUp(true);
         say(`Locked ${group}`);
       } catch (error) {
         complain(error);
@@ -512,7 +516,7 @@ export default function App() {
     try {
       if (group !== null) {
         await lockGroup(group, true);
-        await lockUp();
+        await lockUp(true);
         setView("accounts");
         say(`Locked ${group}`);
       } else setNotice(null);
@@ -527,8 +531,9 @@ export default function App() {
     if (!guard.has_password) {
       setToLock({ group: null });
       setView("settings");
-    } else if (guard.locked && first) open(null);
-    else if (guard.whole_app || first) lockUp().catch(complain);
+    } else if (guard.whole_app) lockUp().catch(complain);
+    else if (guard.locked && first) open(null);
+    else if (first) lockUp().catch(complain);
     else {
       setView("accounts");
       complain("Right-click a group to lock it");
@@ -574,7 +579,7 @@ export default function App() {
       <TitleBar
         title={stage === "locked" ? "Locked" : view === "settings" ? "Settings" : "Accounts"}
         locked={stage !== "open"}
-        groupsLocked={guard.locked && guard.groups.length > 0}
+        groupsLocked={guard.locked && !guard.whole_app && guard.groups.length > 0}
         hidden={hidden}
         settingsOpen={view === "settings"}
         onLock={pressLock}
@@ -877,9 +882,11 @@ export default function App() {
       {asking && (
         <UnlockDialog
           title={
-            guard.groups.length === 1
-              ? `Unlock ${guard.groups[0].name}`
-              : `Unlock ${guard.groups.length} groups`
+            guard.groups.length === 0
+              ? "App password"
+              : guard.groups.length === 1
+                ? `Unlock ${guard.groups[0].name}`
+                : `Unlock ${guard.groups.length} groups`
           }
           pin={guard.hello}
           onUnlocked={unlocked}

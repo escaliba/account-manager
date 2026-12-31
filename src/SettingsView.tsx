@@ -258,8 +258,10 @@ export function SettingsView(props: Props) {
                   !lock.has_password || !settings.auto_lock,
                 ),
               )}
-              {lock.has_password && !lock.whole_app && lock.groups.length === 0 && (
-                <p className="hint">Right-click a group to lock only that one.</p>
+              {lock.has_password && lock.groups.length === 0 && (
+                <p className="hint">
+                  Right-click a group to lock {lock.whole_app ? "it separately" : "only that one"}.
+                </p>
               )}
             </>
           )}

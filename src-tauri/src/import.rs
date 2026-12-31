@@ -1,6 +1,8 @@
 use crate::roblox::clean_cookie;
 
 const WARNING: &str = "_|WARNING";
+// Discord hides what is between two of these
+const SPOILER: &str = "||";
 
 #[derive(Debug, PartialEq)]
 pub enum Entry {
@@ -17,8 +19,15 @@ pub enum Entry {
 
 pub fn parse(text: &str) -> Vec<(usize, Entry)> {
     let mut entries: Vec<(usize, Entry)> = Vec::new();
+    let mut in_spoiler = false;
     for (index, line) in text.lines().enumerate() {
-        let line = line.trim().trim_start_matches('\u{feff}');
+        let mut line = line.trim().trim_start_matches('\u{feff}');
+        if !in_spoiler && let Some(rest) = line.strip_prefix(SPOILER) {
+            (line, in_spoiler) = (rest.trim_start(), true);
+        }
+        if in_spoiler && let Some(rest) = line.strip_suffix(SPOILER) {
+            (line, in_spoiler) = (rest.trim_end(), false);
+        }
         if line.is_empty() {
             continue;
         }
@@ -34,7 +43,10 @@ pub fn parse(text: &str) -> Vec<(usize, Entry)> {
 fn read(line: &str) -> Entry {
     let start = line.find(WARNING).unwrap_or(0);
     if let Some(cookie) = clean_cookie(&line[start..]) {
-        let password = line[..start]
+        let before = line[..start].trim_end();
+        let password = before
+            .strip_suffix(SPOILER)
+            .unwrap_or(before)
             .trim_end_matches([':', ' ', '\t', '"'])
             .split_once(':')
             .map(|(_, password)| password.to_owned())
@@ -104,6 +116,40 @@ mod tests {
                         password: "pa:ss word".into()
                     }
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_what_discord_hid_as_a_spoiler() {
+        let (a, b, c) = (cookie("A"), cookie("B"), cookie("C"));
+        let login = |username: &str, password: &str| Entry::Login {
+            username: username.into(),
+            password: password.into(),
+        };
+        let with_password = Entry::Cookie {
+            cookie: c.clone(),
+            password: Some("hunter22".into()),
+        };
+        let text = format!("||{a}||\n|| {b} ||\nthird:hunter22:||{c}||\n||fourth:pa||ss||");
+        assert_eq!(
+            parse(&text),
+            [
+                (1, just(&a)),
+                (2, just(&b)),
+                (3, with_password),
+                (4, login("fourth", "pa||ss"))
+            ]
+        );
+        let text = format!("||{a}\n{b}||\n||\nfirst:pass\nsecond:word\n||\nthird:ends||");
+        assert_eq!(
+            parse(&text),
+            [
+                (1, just(&a)),
+                (2, just(&b)),
+                (4, login("first", "pass")),
+                (5, login("second", "word")),
+                (7, login("third", "ends||"))
             ]
         );
     }
