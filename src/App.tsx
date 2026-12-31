@@ -46,7 +46,15 @@ import { GamesView } from "./GamesView";
 import { Icon } from "./Icon";
 import { ImportPanel } from "./ImportPanel";
 import logo from "./logo.png";
-import { AccountMenu, GroupMenu, type Point, type TextField, TextMenu } from "./Menu";
+import {
+  AccountMenu,
+  GroupMenu,
+  type Point,
+  SealedMenu,
+  type TextField,
+  TextMenu,
+  lower,
+} from "./Menu";
 import { ServersView } from "./ServersView";
 import { SettingsView } from "./SettingsView";
 import { TitleBar } from "./TitleBar";
@@ -114,6 +122,7 @@ export default function App() {
   const [importing, setImporting] = useState(false);
   const [hide, setHide] = useStored("hide-usernames");
   const [menu, setMenu] = useState<Point | null>(null);
+  const [sealedMenu, setSealedMenu] = useState<{ at: Point; userId: number } | null>(null);
   const [textMenu, setTextMenu] = useState<{ at: Point; field: TextField } | null>(null);
   const [stoppable, setStoppable] = useState(false);
   const [busy, setBusy] = useState<"login" | "join" | "follow" | null>(null);
@@ -239,6 +248,7 @@ export default function App() {
     const locks = onLocked(() => {
       setSelected(new Set());
       setMenu(null);
+      setSealedMenu(null);
       setGroupMenu(null);
       setAsking(null);
       setAsksPin(false);
@@ -393,15 +403,11 @@ export default function App() {
     openBrowser(picked.map((account) => account.user_id)).catch(complain);
   };
 
-  const copy = async (what: Detail, label: string) => {
+  const copy = async (ids: number[], what: Detail, label: string) => {
     try {
-      const count = await copyFromAccounts(
-        picked.map((account) => account.user_id),
-        what,
-      );
-      const part = count < picked.length ? ` from ${count} of ${picked.length}` : "";
-      const name = label.charAt(0).toLowerCase() + label.slice(1);
-      say(`Copied ${name}${part}${SECRETS.includes(what) ? ", clears in a minute" : ""}`);
+      const count = await copyFromAccounts(ids, what);
+      const part = count < ids.length ? ` from ${count} of ${ids.length}` : "";
+      say(`Copied ${lower(label)}${part}${SECRETS.includes(what) ? ", clears in a minute" : ""}`);
     } catch (error) {
       complain(error);
     }
@@ -541,6 +547,7 @@ export default function App() {
   };
 
   const closeMenu = useCallback(() => setMenu(null), []);
+  const closeSealedMenu = useCallback(() => setSealedMenu(null), []);
   const closeTextMenu = useCallback(() => setTextMenu(null), []);
   const closeImport = useCallback(() => setImporting(false), []);
   const stopAsking = useCallback(() => setAsking(null), []);
@@ -688,6 +695,7 @@ export default function App() {
                 onLaunch={launch}
                 onMove={(ids, group, before) => void move(ids, group, before)}
                 onMenu={setMenu}
+                onSealedMenu={(at, userId) => setSealedMenu({ at, userId })}
               />
               <ImportPanel
                 open={importing}
@@ -906,13 +914,27 @@ export default function App() {
           onClose={closeGroupMenu}
         />
       )}
+      {sealedMenu && (
+        <SealedMenu
+          at={sealedMenu.at}
+          onUnlock={() => open(sealedMenu.userId)}
+          onCopy={(what, label) => void copy([sealedMenu.userId], what, label)}
+          onClose={closeSealedMenu}
+        />
+      )}
       {menu && picked.length > 0 && (
         <AccountMenu
           at={menu}
           accounts={picked}
           onJoin={() => launch(picked.map((account) => account.user_id))}
           onBrowser={browse}
-          onCopy={(what, label) => void copy(what, label)}
+          onCopy={(what, label) =>
+            void copy(
+              picked.map((account) => account.user_id),
+              what,
+              label,
+            )
+          }
           onRemove={() => void remove()}
           onClose={closeMenu}
         />

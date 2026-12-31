@@ -45,6 +45,7 @@ interface Props {
   onOrder: (names: string[]) => void;
   onFold: (folded: string[]) => void;
   onUnlock: (userId: number | null) => void;
+  onSealedMenu: (at: Point, userId: number) => void;
   onGroupMenu: (at: Point, group: Group) => void;
   onSelect: (selected: ReadonlySet<number>) => void;
   onLaunch: (userIds: number[]) => void;
@@ -61,7 +62,7 @@ const isNameless = (group: Group) => group.lock === "shut" && group.sealed.lengt
 
 export function AccountList(props: Props) {
   const { live, groups, avatars, progress, selected, searching, hidden, nameOf, empty } = props;
-  const { onUnlock, onGroupMenu, onSelect, onLaunch, onMove, onMenu } = props;
+  const { onUnlock, onSealedMenu, onGroupMenu, onSelect, onLaunch, onMove, onMenu } = props;
   const { names, folded, onOrder, onFold } = props;
   const [drop, setDrop] = useState<Drop | null>(null);
   const [carried, setCarried] = useState<string | null>(null);
@@ -181,7 +182,7 @@ export function AccountList(props: Props) {
     </span>
   );
 
-  const sealed = ({ user_id, username }: Named, group: Group) => {
+  const sealed = ({ user_id, username }: Named) => {
     const name = hidden ? "Hidden" : username;
     return (
       <li key={user_id} role="presentation">
@@ -190,7 +191,7 @@ export function AccountList(props: Props) {
           className="sealed"
           title="Locked"
           onClick={() => onUnlock(user_id)}
-          onContextMenu={(event) => onGroupMenu({ x: event.clientX, y: event.clientY }, group)}
+          onContextMenu={(event) => onSealedMenu({ x: event.clientX, y: event.clientY }, user_id)}
         >
           {face(user_id, name)}
           <span className="who">{name}</span>
@@ -297,7 +298,7 @@ export function AccountList(props: Props) {
           {!closed.has(group.name) && carried === null && (
             <ul role="group">
               {group.accounts.map(row)}
-              {group.sealed.map((account) => sealed(account, group))}
+              {group.sealed.map(sealed)}
             </ul>
           )}
         </li>

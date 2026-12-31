@@ -21,6 +21,7 @@ mod queue;
 mod roblox;
 mod seal;
 mod session;
+mod shape;
 mod signin;
 mod store;
 mod target;
@@ -48,6 +49,7 @@ use pictures::{Kind, Pictures};
 use prefs::{Game, Prefs, Saved, Settings};
 use queue::Queue;
 use roblox::{Roblox, ServerPage};
+use shape::Resizes;
 use signin::SignInFiles;
 use store::{Account, LockView, Store};
 use target::{Destination, Target};
@@ -149,15 +151,35 @@ impl Detail {
 
     fn of(self, account: &Account) -> Option<String> {
         let password = || Some(account.password.as_str()).filter(|it| !it.is_empty());
-        Some(match self {
-            Self::Username => account.username.clone(),
-            Self::Password => password()?.to_owned(),
-            Self::Login => format!("{}:{}", account.username, password()?),
-            Self::Cookie => account.cookie.clone(),
-            Self::UserId => account.user_id.to_string(),
-            Self::Profile => format!("https://www.roblox.com/users/{}/profile", account.user_id),
-        })
+        match self {
+            Self::Password => password().map(str::to_owned),
+            Self::Login => Some(format!("{}:{}", account.username, password()?)),
+            Self::Cookie => Some(account.cookie.clone()),
+            _ => self.of_locked(account.user_id, &account.username),
+        }
     }
+
+    fn of_locked(self, user_id: u64, username: &str) -> Option<String> {
+        match self {
+            Self::Username => Some(username.to_owned()),
+            Self::UserId => Some(user_id.to_string()),
+            Self::Profile => Some(format!("https://www.roblox.com/users/{user_id}/profile")),
+            Self::Password | Self::Login | Self::Cookie => None,
+        }
+    }
+}
+
+fn details(store: &Store, user_ids: &[u64], what: Detail) -> Result<Vec<String>> {
+    let mut accounts = store.all()?;
+    accounts.retain(|account| user_ids.contains(&account.user_id));
+    let open: HashSet<u64> = accounts.iter().map(|it| it.user_id).collect();
+    let groups = store.lock_view().groups.into_iter();
+    let locked = groups
+        .flat_map(|group| group.accounts)
+        .filter(|it| user_ids.contains(&it.user_id) && !open.contains(&it.user_id))
+        .filter_map(|it| what.of_locked(it.user_id, &it.username));
+    let lines = accounts.iter().filter_map(|account| what.of(account));
+    Ok(lines.chain(locked).collect())
 }
 
 #[tauri::command(async)]
@@ -316,12 +338,7 @@ async fn refresh_avatars(
 
 #[tauri::command(async)]
 fn copy_from_accounts(store: State<'_, Store>, user_ids: Vec<u64>, what: Detail) -> Result<usize> {
-    let lines: Vec<String> = store
-        .all()?
-        .iter()
-        .filter(|account| user_ids.contains(&account.user_id))
-        .filter_map(|account| what.of(account))
-        .collect();
+    let lines = details(&store, &user_ids, what)?;
     if lines.is_empty() {
         return Err(Error::NoPassword);
     }
@@ -663,7 +680,7 @@ pub fn run() {
             let folder = app.path().app_local_data_dir()?;
             let _ = std::fs::remove_dir_all(browser::folder(&handle)?);
             let prefs = Prefs::open(folder.join("settings.dat"));
-            let settings = prefs.settings();
+            let (settings, shape) = (prefs.settings(), prefs.window());
             let locks = Locks::new();
             locks.set(settings.multi);
             app.manage(locks);
@@ -672,6 +689,7 @@ pub fn run() {
             app.manage(Store::open(folder.join("accounts.dat")));
             app.manage(Pictures::open(folder.join("pictures.dat")));
             app.manage(Api::default());
+            app.manage(Resizes::default());
             app.manage(SignInFiles::new(&actions::roblox_folder(&handle)?));
             app.manage(Watch::default());
             let (queue, worker) = actions::queue(&handle);
@@ -679,6 +697,9 @@ pub fn run() {
             spawn(worker);
             spawn(watch::run(handle.clone()));
             if let Some(window) = app.get_webview_window("main") {
+                if let Some(shape) = shape {
+                    let _ = shape::restore(&window, shape);
+                }
                 // the page shows the window once it's drawn, this is for when it can't
                 spawn(async move {
                     sleep(Duration::from_secs(4)).await;
@@ -689,8 +710,14 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
-                window.app_handle().exit(0);
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::Resized(_) => shape::resized(window),
+                WindowEvent::CloseRequested { .. } => shape::keep(window),
+                WindowEvent::Destroyed => window.app_handle().exit(0),
+                _ => (),
             }
         })
         .build(tauri::generate_context!())
@@ -715,6 +742,45 @@ mod tests {
     use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
     use tauri::webview::InvokeRequest;
     use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+    #[test]
+    fn a_locked_account_only_gives_away_what_is_public() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path().join("accounts.dat"));
+        for id in [1, 2] {
+            let user = roblox::User {
+                id,
+                name: format!("user{id}"),
+                display_name: String::new(),
+            };
+            let (cookie, password) = (format!("cookie-{id}"), format!("secret-{id}"));
+            store.log_in(user, cookie, Some(password)).unwrap();
+        }
+        store.move_to(&[2], "Mains", None).unwrap();
+        let get = |ids: &[u64], what| details(&store, ids, what).unwrap();
+        assert_eq!(get(&[2], Detail::Login), ["user2:secret-2"]);
+        store.set_password("", Some("long enough"), false).unwrap();
+        store.lock_group("Mains", true).unwrap();
+        assert_eq!(get(&[1, 2], Detail::Username), ["user1", "user2"]);
+        for held in [true, false] {
+            store.lock(Part::Groups).unwrap();
+            if !held {
+                store.let_go(Part::Groups).unwrap();
+            }
+            assert_eq!(get(&[1, 2], Detail::Username), ["user1", "user2"]);
+            assert_eq!(get(&[2], Detail::UserId), ["2"]);
+            let link = "https://www.roblox.com/users/2/profile";
+            assert_eq!(get(&[2], Detail::Profile), [link]);
+            for what in [Detail::Cookie, Detail::Password, Detail::Login] {
+                assert!(get(&[2], what).is_empty());
+                assert!(!get(&[1, 2], what)[0].contains('2'));
+            }
+        }
+        store.unlock("long enough").unwrap();
+        store.lock_whole_app(true).unwrap();
+        store.lock(Part::App).unwrap();
+        assert!(details(&store, &[2], Detail::Username).is_err());
+    }
 
     fn asks_for_accounts(label: &str, origin: &str) -> bool {
         let folder = tempfile::tempdir().unwrap();

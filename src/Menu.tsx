@@ -38,6 +38,8 @@ interface MenuProps {
   children: ReactNode;
 }
 
+export const lower = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
+
 function Menu({ at, label, takesFocus, onClose, children }: MenuProps) {
   const box = useRef<HTMLDivElement>(null);
 
@@ -222,6 +224,37 @@ export function AccountMenu(props: AccountMenuProps) {
       >
         {sure ? `Really remove${several}` : `Remove${several}`}
       </button>
+    </Menu>
+  );
+}
+
+interface SealedMenuProps {
+  at: Point;
+  onUnlock: () => void;
+  onCopy: (what: Detail, label: string) => void;
+  onClose: () => void;
+}
+
+export function SealedMenu({ at, onUnlock, onCopy, onClose }: SealedMenuProps) {
+  const item = (label: string, act: () => void) => (
+    <button
+      key={label}
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        act();
+        onClose();
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <Menu at={at} label="Locked account" takesFocus onClose={onClose}>
+      {item("Unlock", onUnlock)}
+      <hr />
+      {PLAIN.map(([what, label]) => item(`Copy ${lower(label)}`, () => onCopy(what, label)))}
     </Menu>
   );
 }

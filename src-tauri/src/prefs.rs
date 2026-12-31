@@ -5,6 +5,7 @@ use rand::distr::{Alphanumeric, SampleString};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::shape::Shape;
 use crate::target::{Destination, Target, parse_place};
 use crate::vault::Vault;
 
@@ -132,6 +133,7 @@ pub struct Saved {
     pub settings: Settings,
     pub favorites: Vec<Game>,
     pub recent: Vec<Game>,
+    pub window: Option<Shape>,
 }
 
 impl Saved {
@@ -177,6 +179,17 @@ impl Prefs {
         let settings = settings.checked()?;
         self.0.edit(|saved| saved.settings = settings.clone())?;
         Ok(settings)
+    }
+
+    pub fn window(&self) -> Option<Shape> {
+        self.0.look(|saved| saved.window).ok().flatten()
+    }
+
+    pub fn save_window(&self, shape: Shape) -> Result<()> {
+        if self.window() == Some(shape) {
+            return Ok(());
+        }
+        self.0.edit(|saved| saved.window = Some(shape))
     }
 
     pub fn add_favorite(&self, text: &str) -> Result<()> {
