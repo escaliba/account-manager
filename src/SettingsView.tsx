@@ -31,6 +31,13 @@ const TABS = {
   themes: "Themes",
 };
 type Tab = keyof typeof TABS;
+const ICONS = {
+  launching: "play",
+  api: "code",
+  security: "shield",
+  accounts: "person",
+  themes: "drop",
+} as const;
 const NAMES = Object.keys(TABS) as Tab[];
 
 type Amount = "delay" | "fps" | "api_port" | "auto_lock_after";
@@ -205,6 +212,7 @@ export function SettingsView(props: Props) {
               tabIndex={name === tab ? 0 : -1}
               onClick={() => open(name)}
             >
+              <Icon name={ICONS[name]} />
               {TABS[name]}
             </button>
           ))}

@@ -333,6 +333,46 @@ export function GroupMenu(props: GroupMenuProps) {
   );
 }
 
+interface ThemeMenuProps {
+  at: Point;
+  own: boolean;
+  onEdit: () => void;
+  onDuplicate: () => void;
+  onExport: () => void;
+  onRemove: () => void;
+  onClose: () => void;
+}
+
+export function ThemeMenu(props: ThemeMenuProps) {
+  const { at, own, onEdit, onDuplicate, onExport, onRemove, onClose } = props;
+  const item = (label: string, act: () => void) => (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        act();
+        onClose();
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <Menu at={at} label="Theme" takesFocus onClose={onClose}>
+      {item(own ? "Edit" : "Customize", onEdit)}
+      {own && item("Duplicate", onDuplicate)}
+      {item("Export", onExport)}
+      {own && (
+        <>
+          <hr />
+          {item("Remove", onRemove)}
+        </>
+      )}
+    </Menu>
+  );
+}
+
 export type TextField = HTMLInputElement | HTMLTextAreaElement;
 
 interface TextMenuProps {

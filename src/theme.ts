@@ -191,6 +191,13 @@ export function shades(theme: Theme): Record<string, string> {
   };
 }
 
+export function adjustsText(theme: Theme): boolean {
+  const all = shades(theme);
+  return ["", "list-", "field-", "key-"].some(
+    (name) => all[`--${name}text`] !== theme.text || all[`--${name}dim`] !== theme.dim,
+  );
+}
+
 export const chosenOf = (looks: Looks) =>
   [...PRESETS, ...looks.own].find((it) => it.id === looks.chosen) ?? PRESETS[0];
 
