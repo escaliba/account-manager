@@ -307,6 +307,12 @@ impl Watch {
             .is_some_and(|person| person.dropped(Instant::now()).is_some())
     }
 
+    pub fn is_signed_out(&self, user_id: u64) -> bool {
+        held(&self.known)
+            .get(&user_id)
+            .is_some_and(|person| person.signed_out)
+    }
+
     pub fn live(&self, rejoins: bool, readable: &HashSet<u64>) -> HashMap<u64, Live> {
         let now = Instant::now();
         held(&self.known)
@@ -643,6 +649,8 @@ mod tests {
             kind,
             last_location: "Crossroads".into(),
             job_id: job_id.map(str::to_owned),
+            place_id: None,
+            root_place_id: None,
         }
     }
 

@@ -333,6 +333,64 @@ export function GroupMenu(props: GroupMenuProps) {
   );
 }
 
+interface ServerMenuProps {
+  at: Point;
+  joining: number;
+  onJoin: () => void;
+  onCopyId: () => void;
+  onCopyLink: () => void;
+  onClose: () => void;
+}
+
+export function ServerMenu(props: ServerMenuProps) {
+  const { at, joining, onJoin, onCopyId, onCopyLink, onClose } = props;
+  const item = (label: string, act: () => void) => (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={() => {
+        act();
+        onClose();
+      }}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <Menu at={at} label="Server" takesFocus onClose={onClose}>
+      {item(joining > 1 ? `Join with ${joining}` : "Join", onJoin)}
+      <hr />
+      {item("Copy job ID", onCopyId)}
+      {item("Copy link", onCopyLink)}
+    </Menu>
+  );
+}
+
+interface StatusMenuProps {
+  at: Point;
+  hidden: boolean;
+  onHide: () => void;
+  onClose: () => void;
+}
+
+export function StatusMenu({ at, hidden, onHide, onClose }: StatusMenuProps) {
+  return (
+    <Menu at={at} label="Status" takesFocus onClose={onClose}>
+      <button
+        type="button"
+        role="menuitem"
+        onClick={() => {
+          onHide();
+          onClose();
+        }}
+      >
+        {hidden ? "Show status" : "Hide status"}
+      </button>
+    </Menu>
+  );
+}
+
 interface ThemeMenuProps {
   at: Point;
   own: boolean;

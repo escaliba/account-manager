@@ -34,6 +34,10 @@ pub enum Error {
     UnknownUser(String),
     #[error("{0} isn't in a game")]
     NotInGame(String),
+    #[error("Roblox has no picture of them to compare")]
+    NoFace,
+    #[error("Finding a player needs an account that's logged in")]
+    NeedsLogin,
     #[error("Roblox didn't say where they are")]
     NoPresence,
     #[error("The app or a group is locked, unlock it first")]

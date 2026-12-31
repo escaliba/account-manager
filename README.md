@@ -1,4 +1,4 @@
-# Account Manager
+# Escaliba Account Manager
 
 Roblox account manager for Windows, in Rust, Tauri and React.
 
@@ -15,4 +15,4 @@ bun install
 bun run tauri build --no-bundle
 ```
 
-Accounts and saved passwords are kept in `%LOCALAPPDATA%\AccountManager`, encrypted with your Windows account and, if you set one, an app password. That password can't be reset. To move to another PC, save a backup file in Settings, Security.
+Accounts and saved passwords are kept in `%LOCALAPPDATA%\AccountManager`, encrypted with your Windows account. That alone doesn't stop other programs you run from opening them, so for real encryption set an app password in Settings, Security. It can't be reset. Backup files for moving to another PC are in the same place.

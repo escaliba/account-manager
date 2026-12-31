@@ -66,6 +66,7 @@ import {
   GroupMenu,
   type Point,
   SealedMenu,
+  StatusMenu,
   type TextField,
   TextMenu,
   lower,
@@ -142,13 +143,16 @@ export default function App() {
   const [info, setInfo] = useState<Game | null>(null);
   const [importing, setImporting] = useState(false);
   const [hide, setHide] = useStored("hide-usernames");
+  const [quiet, setQuiet] = useStored("hide-status");
   const [menu, setMenu] = useState<Point | null>(null);
   const [sealedMenu, setSealedMenu] = useState<{ at: Point; userId: number } | null>(null);
+  const [statusMenu, setStatusMenu] = useState<Point | null>(null);
   const [textMenu, setTextMenu] = useState<{ at: Point; field: TextField } | null>(null);
   const [stoppable, setStoppable] = useState(false);
   const [busy, setBusy] = useState<"login" | "join" | "follow" | null>(null);
   const lastStatus = useRef("");
   const looksTimer = useRef(0);
+  const renames = useRef<{ text: string; label: string }[]>([]);
   const placeField = useRef<HTMLInputElement>(null);
   const userField = useRef<HTMLInputElement>(null);
 
@@ -323,9 +327,10 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [held]);
 
+  useEffect(() => setInfo(null), [place]);
+
   useEffect(() => {
     let current = true;
-    setInfo(null);
     const timer = setTimeout(() => {
       placeInfo(place).then(
         (game) => current && setInfo(game),
@@ -402,19 +407,27 @@ export default function App() {
     void run(userIds, false);
   };
 
-  const launch = (userIds: number[]) => {
+  const launch = (userIds: number[], server?: { place: string; job: string }) => {
     if (userIds.length === 0) return complain("Pick an account first");
-    if (!place.trim() && (shuffling || !job.includes("roblox.com/"))) {
+    if (!server && !place.trim() && (shuffling || !job.includes("roblox.com/"))) {
       setMissing("place");
       placeField.current?.focus();
       return;
     }
+    const typed = { place, job: serverLink || shuffling ? "" : job };
+    const to = server ?? typed;
     send("join", userIds, async (ids, force) => {
-      const busy = await join(ids, place, serverLink || shuffling ? "" : job, shuffling, force);
+      const busy = await join(ids, to.place, to.job, !server && shuffling, force);
       setGames(await loadGames());
       refreshGames().then(setGames, () => undefined);
       return busy;
     });
+  };
+
+  const pickServer = (jobId: string, placeId: number | null) => {
+    if (placeId !== null && String(placeId) !== placeKey) setPlace(String(placeId));
+    setJob(jobId);
+    setShuffle("");
   };
 
   const submitFollow = (event: FormEvent) => {
@@ -548,6 +561,23 @@ export default function App() {
     await showGames();
   };
 
+  const rename = async (text: string, label: string) => {
+    try {
+      const before = await renameFavorite(text, label);
+      renames.current.push({ text, label: before ?? "" });
+    } catch (error) {
+      complain(error);
+    }
+    await showGames();
+  };
+
+  const undoRename = async () => {
+    const last = renames.current.pop();
+    if (!last) return;
+    await renameFavorite(last.text, last.label).catch(complain);
+    await showGames();
+  };
+
   const change = (part: Partial<Layout>) => {
     const next = { ...layout, ...part };
     setLayout(next);
@@ -638,6 +668,7 @@ export default function App() {
     }
   };
 
+  const closeStatusMenu = useCallback(() => setStatusMenu(null), []);
   const closeMenu = useCallback(() => setMenu(null), []);
   const closeSealedMenu = useCallback(() => setSealedMenu(null), []);
   const closeTextMenu = useCallback(() => setTextMenu(null), []);
@@ -695,7 +726,6 @@ export default function App() {
   return (
     <>
       <TitleBar
-        title={stage === "locked" ? "Locked" : view === "settings" ? "Settings" : "Accounts"}
         locked={stage !== "open"}
         groupsLocked={guard.locked && !guard.whole_app && guard.groups.length > 0}
         hidden={hidden}
@@ -729,6 +759,8 @@ export default function App() {
           setsPassword={toLock !== null}
           forGroup={toLock?.group ?? null}
           hidden={hidden}
+          statusHidden={quiet !== ""}
+          onHideStatus={(hide) => setQuiet(hide ? "yes" : "")}
           covered={asking !== null}
           onUnlock={(then) => setAsking({ then })}
           onError={complain}
@@ -750,9 +782,8 @@ export default function App() {
                 setView("accounts");
               }}
               onStar={(game, add) => void star(game.text, add)}
-              onRename={(game, label) => {
-                renameFavorite(game.text, label).then(showGames, complain);
-              }}
+              onRename={(game, label) => void rename(game.text, label)}
+              onUndo={() => void undoRename()}
               onClose={() => setView("accounts")}
             />
           ) : view === "servers" ? (
@@ -762,11 +793,19 @@ export default function App() {
               whoIn={(jobId) =>
                 accounts.filter((it) => live[it.user_id]?.job_id === jobId).map(nameOf)
               }
-              onPick={(jobId) => {
-                setJob(jobId);
-                setShuffle("");
+              userIds={chosen.map((account) => account.user_id)}
+              onPick={(jobId, placeId) => {
+                pickServer(jobId, placeId);
                 setView("accounts");
               }}
+              onJoin={(jobId, placeId) => {
+                pickServer(jobId, placeId);
+                launch(
+                  chosen.map((account) => account.user_id),
+                  { place: placeId === null ? place : String(placeId), job: jobId },
+                );
+              }}
+              onError={complain}
               onClose={() => setView("accounts")}
             />
           ) : (
@@ -891,8 +930,8 @@ export default function App() {
                     type="button"
                     aria-expanded={view === "games"}
                     onClick={() => {
-                      setView((now) => (now === "games" ? "accounts" : "games"));
-                      void showGames();
+                      if (view !== "games") void showGames();
+                      setView(view === "games" ? "accounts" : "games");
                     }}
                   >
                     Games
@@ -999,15 +1038,23 @@ export default function App() {
       )}
 
       {stage !== "locked" && (
-        <footer className={isLaunching ? "launching" : undefined}>
-          <span className={status?.ready ? "ready" : undefined}>
-            {status && !status.multi
-              ? "Multi off"
-              : status && !status.ready
-                ? "Quit Roblox first"
-                : "Multi ready"}
-          </span>
-          {status?.api_port && (
+        <footer
+          className={isLaunching ? "launching" : undefined}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setStatusMenu({ x: event.clientX, y: event.clientY });
+          }}
+        >
+          {(!quiet || (status?.multi && !status.ready)) && (
+            <span className={status?.ready ? "ready" : undefined}>
+              {status && !status.multi
+                ? "Multi off"
+                : status && !status.ready
+                  ? "Quit Roblox first"
+                  : "Multi ready"}
+            </span>
+          )}
+          {status?.api_port && (!quiet || status.api_problem) && (
             <span className={status.api_problem ? undefined : "ready"}>
               {status.api_problem ?? `API ${status.api_port}`}
             </span>
@@ -1055,6 +1102,14 @@ export default function App() {
           pin={guard.hello}
           onUnlocked={unlocked}
           onClose={stopAsking}
+        />
+      )}
+      {statusMenu && (
+        <StatusMenu
+          at={statusMenu}
+          hidden={quiet !== ""}
+          onHide={() => setQuiet(quiet ? "" : "yes")}
+          onClose={closeStatusMenu}
         />
       )}
       {groupMenu && (

@@ -60,6 +60,8 @@ interface Props {
   playing: boolean;
   forGroup: string | null;
   hidden: boolean;
+  statusHidden: boolean;
+  onHideStatus: (hidden: boolean) => void;
   covered: boolean;
   onUnlock: (then: () => Promise<void>) => void;
   onError: (error: unknown) => void;
@@ -75,7 +77,7 @@ const count = (accounts: number) => (accounts === 1 ? "1 account" : `${accounts}
 export function SettingsView(props: Props) {
   const { problem, lock, setsPassword, forGroup, hidden, onError, onSaved, onClose } = props;
   const { covered, looks, onLooks, onUnlock, onLockChanged, onPassword } = props;
-  const { opens, playing, onRestored } = props;
+  const { opens, playing, statusHidden, onHideStatus, onRestored } = props;
   const [lastTab, setLastTab] = useStored("settings-tab");
   const [tab, setTab] = useState<Tab>(
     opens ?? NAMES.find((it) => it === lastTab) ?? "launching",
@@ -281,6 +283,16 @@ export function SettingsView(props: Props) {
               !settings.async_launch && number("delay", "Seconds between accounts"),
             )}
             {toggle("limit_fps", "FPS cap", false, number("fps", "FPS", !settings.limit_fps))}
+            <div className="row">
+              <label htmlFor="show_status">Status at the bottom</label>
+              <input
+                id="show_status"
+                type="checkbox"
+                role="switch"
+                checked={!statusHidden}
+                onChange={(event) => onHideStatus(!event.target.checked)}
+              />
+            </div>
           </>
         )}
         {tab === "developer" && reading && (

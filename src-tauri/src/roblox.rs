@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::{COOKIE, HeaderMap, REFERER, RETRY_AFTER, SET_COOKIE};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
@@ -24,7 +24,10 @@ const SEARCH_URL: &str = "https://apis.roblox.com/search-api/omni-search";
 const GAMES_URL: &str = "https://games.roblox.com/v1/games";
 const AVATAR_URL: &str = "https://thumbnails.roblox.com/v1/users/avatar-headshot";
 const ICON_URL: &str = "https://thumbnails.roblox.com/v1/places/gameicons";
+const BATCH_URL: &str = "https://thumbnails.roblox.com/v1/batch";
 const IDS_PER_REQUEST: usize = 50;
+pub const FACES_PER_REQUEST: usize = 100;
+const NEWS_AFTER: Duration = Duration::from_secs(600);
 const ONLINE: u8 = 1;
 const IN_GAME: u8 = 2;
 const IN_STUDIO: u8 = 3;
@@ -44,7 +47,9 @@ pub struct Roblox {
     client: Client,
     csrf: Mutex<HashMap<String, String>>,
     universes: Mutex<HashMap<u64, u64>>,
+    names: Mutex<HashMap<u64, (Universe, Instant)>>,
     icons: Mutex<HashMap<u64, String>>,
+    faces: Mutex<HashMap<u64, (String, Instant)>>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +66,7 @@ pub struct Found {
     pub players: u64,
 }
 
+#[derive(Clone)]
 pub struct Universe {
     pub name: String,
     pub root_place_id: u64,
@@ -152,6 +158,10 @@ pub struct Presence {
     pub last_location: String,
     #[serde(rename = "gameId", default)]
     pub job_id: Option<String>,
+    #[serde(rename = "placeId", default)]
+    pub place_id: Option<u64>,
+    #[serde(rename = "rootPlaceId", default)]
+    pub root_place_id: Option<u64>,
 }
 
 impl Presence {
@@ -182,6 +192,28 @@ pub struct Server {
     pub most: u32,
     #[serde(default)]
     pub ping: Option<f64>,
+    #[serde(rename(deserialize = "playerTokens"), default, skip_serializing)]
+    pub players: Vec<String>,
+}
+
+pub struct ServerQuery<'a> {
+    pub place_id: u64,
+    pub fullest: bool,
+    pub with_full: bool,
+    pub cursor: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+pub enum Face<'a> {
+    User(u64),
+    Player(&'a str),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Drawn {
+    request_id: String,
+    image_url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -202,7 +234,9 @@ impl Roblox {
                 .build()?,
             csrf: Mutex::default(),
             universes: Mutex::default(),
+            names: Mutex::default(),
             icons: Mutex::default(),
+            faces: Mutex::default(),
         })
     }
 
@@ -228,22 +262,57 @@ impl Roblox {
 
     pub async fn servers(
         &self,
-        place_id: u64,
-        fullest: bool,
-        cursor: Option<&str>,
+        ask: &ServerQuery<'_>,
+        cookie: Option<&mut String>,
     ) -> Result<ServerPage> {
-        let order = if fullest { "Desc" } else { "Asc" };
-        let url = format!("{GAMES_URL}/{place_id}/servers/Public");
+        let url = format!("{GAMES_URL}/{}/servers/Public", ask.place_id);
         let mut query = vec![
-            ("sortOrder", order),
-            ("excludeFullGames", "true"),
+            ("sortOrder", if ask.fullest { "Desc" } else { "Asc" }),
+            (
+                "excludeFullGames",
+                if ask.with_full { "false" } else { "true" },
+            ),
             ("limit", "100"),
         ];
-        query.extend(cursor.map(|cursor| ("cursor", cursor)));
+        query.extend(ask.cursor.map(|cursor| ("cursor", cursor)));
         let request = self.client.get(address(&url, &query));
-        let mut page: ServerPage = self.read(request, "loading servers").await?;
+        let request = match &cookie {
+            Some(cookie) => signed(request, cookie),
+            None => request,
+        };
+        let response = request.send().await?;
+        if let (Some(cookie), Some(fresh)) = (cookie, rotated(response.headers())) {
+            lock(&self.csrf).remove(cookie);
+            *cookie = fresh;
+        }
+        let response = accepted(response, "loading servers")?;
+        let mut page: ServerPage = response.json().await?;
         page.servers.retain(|server| is_job_id(&server.job_id));
         Ok(page)
+    }
+
+    pub async fn faces(
+        &self,
+        cookie: &mut String,
+        whose: &[Face<'_>],
+    ) -> Result<Vec<Option<String>>> {
+        let wanted: Vec<Value> = whose
+            .iter()
+            .enumerate()
+            .map(|(at, face)| {
+                let (key, id) = match face {
+                    Face::User(user_id) => ("targetId", json!(user_id)),
+                    Face::Player(token) => ("token", json!(token)),
+                };
+                json!({ "requestId": at.to_string(), key: id, "type": "AvatarHeadShot",
+                    "size": "48x48", "format": "png", "isCircular": false })
+            })
+            .collect();
+        let response = self
+            .post(BATCH_URL, cookie, &json!(wanted), "comparing avatars")
+            .await?;
+        let page: List<Drawn> = response.json().await?;
+        Ok(in_order(page.data, whose.len()))
     }
 
     pub async fn presence(&self, cookie: &mut String, user_id: u64) -> Result<Presence> {
@@ -306,18 +375,19 @@ impl Roblox {
     }
 
     pub async fn universes(&self, universe_ids: &[u64]) -> Result<HashMap<u64, Universe>> {
-        let mut found = HashMap::new();
-        for ids in universe_ids.chunks(IDS_PER_REQUEST) {
+        let (mut found, missing) = recent(&self.names, universe_ids);
+        for ids in missing.chunks(IDS_PER_REQUEST) {
             let address = address(GAMES_URL, &[("universeIds", &joined(ids))]);
             let request = self.client.get(address);
             let page: List<UniverseDetails> = self.read(request, "loading game names").await?;
-            found.extend(page.data.into_iter().map(|details| {
+            let fresh = page.data.into_iter().map(|details| {
                 let universe = Universe {
                     name: details.name,
                     root_place_id: details.root_place_id,
                 };
                 (details.id, universe)
-            }));
+            });
+            keep(&self.names, &mut found, fresh.collect());
         }
         Ok(found)
     }
@@ -347,8 +417,12 @@ impl Roblox {
     }
 
     pub async fn avatars(&self, user_ids: &[u64]) -> Result<HashMap<u64, String>> {
-        self.thumbnails(AVATAR_URL, "userIds", "60x60", user_ids)
-            .await
+        let (mut found, missing) = recent(&self.faces, user_ids);
+        let fresh = self
+            .thumbnails(AVATAR_URL, "userIds", "60x60", &missing)
+            .await?;
+        keep(&self.faces, &mut found, fresh);
+        Ok(found)
     }
 
     pub async fn icons(&self, place_ids: &[u64]) -> Result<HashMap<u64, String>> {
@@ -483,6 +557,41 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn in_order(drawn: Vec<Drawn>, count: usize) -> Vec<Option<String>> {
+    let mut faces = vec![None; count];
+    for it in drawn {
+        let at = it.request_id.parse().ok();
+        if let Some(face) = at.and_then(|at: usize| faces.get_mut(at)) {
+            // the same picture comes from different hosts
+            *face = it
+                .image_url
+                .and_then(|url| Some(Url::parse(&url).ok()?.path().to_owned()));
+        }
+    }
+    faces
+}
+
+type Recent<T> = Mutex<HashMap<u64, (T, Instant)>>;
+
+fn recent<T: Clone>(kept: &Recent<T>, ids: &[u64]) -> (HashMap<u64, T>, Vec<u64>) {
+    let kept = lock(kept);
+    let mut found = HashMap::new();
+    let mut missing = Vec::new();
+    for id in ids {
+        match kept.get(id).filter(|(_, at)| at.elapsed() < NEWS_AFTER) {
+            Some((known, _)) => drop(found.insert(*id, known.clone())),
+            None => missing.push(*id),
+        }
+    }
+    (found, missing)
+}
+
+fn keep<T: Clone>(kept: &Recent<T>, found: &mut HashMap<u64, T>, fresh: HashMap<u64, T>) {
+    let now = Instant::now();
+    lock(kept).extend(fresh.iter().map(|(id, it)| (*id, (it.clone(), now))));
+    found.extend(fresh);
+}
+
 fn address(url: &str, query: &[(&str, &str)]) -> Url {
     Url::parse_with_params(url, query).expect("the address is valid")
 }
@@ -539,9 +648,9 @@ fn accepted(response: Response, action: &'static str) -> Result<Response> {
         status if status.is_success() => Ok(response),
         StatusCode::UNAUTHORIZED => Err(Error::SignedOut),
         StatusCode::TOO_MANY_REQUESTS => {
-            let seconds = header(response.headers(), RETRY_AFTER.as_str());
-            let seconds = seconds.and_then(|text| text.parse().ok());
-            Err(Error::RateLimited(seconds.map(Duration::from_secs)))
+            let seconds = |name| header(response.headers(), name)?.parse().ok();
+            let wait = seconds(RETRY_AFTER.as_str()).or(seconds("x-ratelimit-reset"));
+            Err(Error::RateLimited(wait.map(Duration::from_secs)))
         }
         status => Err(Error::Roblox {
             status: status.as_u16(),
@@ -672,11 +781,64 @@ mod tests {
         assert_eq!(offline.game(), None);
     }
 
+    #[test]
+    fn player_tokens_are_read_but_never_shown() {
+        let reply = json!({ "nextPageCursor": "next", "data": [
+            { "id": "0f7d2691-d8c3-4f57-9dad-5a61e875c45b", "maxPlayers": 12, "playing": 2,
+              "playerTokens": ["A", "B"], "players": [], "fps": 60.0, "ping": 87 },
+            { "id": "1f7d2691-d8c3-4f57-9dad-5a61e875c45b", "maxPlayers": 12 }
+        ] });
+        let page: ServerPage = serde_json::from_value(reply).unwrap();
+        assert_eq!(page.servers[0].players, ["A", "B"]);
+        assert!(page.servers[1].players.is_empty());
+        let shown = serde_json::to_string(&page.servers).unwrap();
+        assert!(shown.contains("\"most\":12") && !shown.contains("players"));
+    }
+
+    #[test]
+    fn faces_are_compared_whatever_host_they_come_from() {
+        let drawn = |id: &str, url: Option<&str>| Drawn {
+            request_id: id.into(),
+            image_url: url.map(str::to_owned),
+        };
+        let faces = in_order(
+            vec![
+                drawn("2", Some("https://t3.rbxcdn.com/30DAY-Avatar-AB-Png/48/48")),
+                drawn("0", Some("https://tr.rbxcdn.com/30DAY-Avatar-AB-Png/48/48")),
+                drawn("1", None),
+                drawn("9", Some("https://tr.rbxcdn.com/x")),
+                drawn("no", Some("https://tr.rbxcdn.com/x")),
+            ],
+            3,
+        );
+        assert!(faces[0].is_some() && faces[0] == faces[2] && faces[1].is_none());
+    }
+
+    #[test]
+    fn known_names_are_only_asked_for_again_when_they_are_old() {
+        let kept: Recent<String> = Mutex::default();
+        let (mut found, missing) = recent(&kept, &[1, 2]);
+        assert!(found.is_empty() && missing == [1, 2]);
+        keep(&kept, &mut found, HashMap::from([(1, "One".to_owned())]));
+        assert_eq!(found[&1], "One");
+        let (found, missing) = recent(&kept, &[1, 2]);
+        assert!(found.len() == 1 && missing == [2]);
+        let old = Instant::now().checked_sub(NEWS_AFTER).unwrap();
+        lock(&kept).get_mut(&1).unwrap().1 = old;
+        assert_eq!(recent(&kept, &[1]).1, [1]);
+    }
+
     #[tokio::test]
     #[ignore = "talks to Roblox"]
     async fn live_servers_come_sorted_and_with_room() {
         let roblox = Roblox::new().unwrap();
-        let page = roblox.servers(1818, true, None).await.unwrap();
+        let ask = ServerQuery {
+            place_id: 1818,
+            fullest: true,
+            with_full: false,
+            cursor: None,
+        };
+        let page = roblox.servers(&ask, None).await.unwrap();
         assert!(!page.servers.is_empty());
         assert!(page.servers.iter().all(|it| it.playing < it.most));
         assert!(page.servers.is_sorted_by(|a, b| a.playing >= b.playing));

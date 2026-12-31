@@ -3,20 +3,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rand::seq::SliceRandom;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tokio::time::sleep;
 
 use crate::error::{Error, Result};
 use crate::instance::Locks;
 use crate::prefs::{Game, Prefs};
 use crate::queue::Queue;
-use crate::roblox::{Roblox, Server};
+use crate::roblox::{Roblox, Server, ServerQuery};
 use crate::signin::SignInFiles;
 use crate::store::{Account, Store};
 use crate::target::{self, Destination, Target};
 use crate::watch::Watch;
-use crate::{fps, instance, journal, launch};
+use crate::{fps, instance, journal, launch, servers};
 
 const ASYNC_GAP: Duration = Duration::from_secs(1);
-const SHUFFLE_PAGES: usize = 3;
 
 pub async fn join<R: Runtime>(
     app: &AppHandle<R>,
@@ -50,7 +50,7 @@ pub async fn join<R: Runtime>(
             place_id,
             job_id: None,
         } if shuffle => {
-            let servers = open_servers(app, place_id).await?;
+            let servers = open_servers(app, place_id, user_ids.len()).await?;
             for (user_id, job_id) in user_ids.iter().zip(picks(servers, user_ids.len())) {
                 enqueue(app, &[*user_id], &Target::Place { place_id, job_id })?;
             }
@@ -61,19 +61,39 @@ pub async fn join<R: Runtime>(
     Ok(())
 }
 
-async fn open_servers<R: Runtime>(app: &AppHandle<R>, place_id: u64) -> Result<Vec<Server>> {
-    let roblox = app.state::<Roblox>();
-    let mut servers = Vec::new();
-    let mut cursor = None;
-    for _ in 0..SHUFFLE_PAGES {
-        let page = roblox.servers(place_id, true, cursor.as_deref()).await?;
-        servers.extend(page.servers);
-        cursor = page.next;
-        if cursor.is_none() {
+async fn open_servers<R: Runtime>(
+    app: &AppHandle<R>,
+    place_id: u64,
+    enough: usize,
+) -> Result<Vec<Server>> {
+    let mut open = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut waited = false;
+    loop {
+        let ask = ServerQuery {
+            place_id,
+            fullest: true,
+            with_full: false,
+            cursor: cursor.as_deref(),
+        };
+        match servers::page(app, &ask).await {
+            Ok(page) => {
+                open.extend(page.servers);
+                cursor = page.next;
+            }
+            Err(_) if !open.is_empty() => break,
+            Err(error) => {
+                let wait = servers::wait_of(&error).filter(|_| !waited);
+                sleep(wait.ok_or(error)?).await;
+                waited = true;
+                continue;
+            }
+        }
+        if cursor.is_none() || open.len() >= enough {
             break;
         }
     }
-    Ok(servers)
+    Ok(open)
 }
 
 fn picks(mut servers: Vec<Server>, count: usize) -> Vec<Option<String>> {
@@ -264,6 +284,7 @@ mod tests {
             playing,
             most: 10,
             ping: None,
+            players: Vec::new(),
         }
     }
 

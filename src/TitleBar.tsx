@@ -1,8 +1,8 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Icon, type IconName } from "./Icon";
+import logo from "./logo-small.png";
 
 interface Props {
-  title: string;
   locked: boolean;
   groupsLocked: boolean;
   hidden: boolean;
@@ -14,7 +14,7 @@ interface Props {
 }
 
 export function TitleBar(props: Props) {
-  const { title, locked, groupsLocked, hidden, settingsOpen } = props;
+  const { locked, groupsLocked, hidden, settingsOpen } = props;
   const { onDiscord, onLock, onHide, onSettings } = props;
   const appWindow = getCurrentWindow();
   const key = (
@@ -29,7 +29,8 @@ export function TitleBar(props: Props) {
   );
   return (
     <div className="bar" data-tauri-drag-region>
-      <span data-tauri-drag-region>{title}</span>
+      <img src={logo} alt="" draggable={false} data-tauri-drag-region />
+      <span data-tauri-drag-region>Escaliba Account Manager</span>
       {!locked && (
         <>
           {key(

@@ -10,10 +10,11 @@ interface Props {
   onPick: (game: Game) => void;
   onStar: (game: Game, add: boolean) => void;
   onRename: (game: Game, label: string) => void;
+  onUndo: () => void;
   onClose: () => void;
 }
 
-export function GamesView({ games, onPick, onStar, onRename, onClose }: Props) {
+export function GamesView({ games, onPick, onStar, onRename, onUndo, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Game[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -38,6 +39,17 @@ export function GamesView({ games, onPick, onStar, onRename, onClose }: Props) {
     }, SEARCH_DELAY);
     return () => clearTimeout(timer);
   }, [query]);
+
+  useEffect(() => {
+    const undo = (event: KeyboardEvent) => {
+      const typing = (document.activeElement as HTMLInputElement | null)?.value;
+      if (!event.ctrlKey || event.shiftKey || event.key.toLowerCase() !== "z" || typing) return;
+      event.preventDefault();
+      onUndo();
+    };
+    addEventListener("keydown", undo);
+    return () => removeEventListener("keydown", undo);
+  }, [onUndo]);
 
   const row = (game: Game, editable: boolean) => {
     const starred = games.favorites.some((favorite) => favorite.text === game.text);

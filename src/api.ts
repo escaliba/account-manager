@@ -124,6 +124,23 @@ export interface Server {
   ping: number | null;
 }
 
+export interface ServerList {
+  servers: Server[];
+  next: string | null;
+  wait: number | null;
+}
+
+export type Found =
+  | { state: "here"; place_id: number; game: string | null; server: Server; sure: boolean }
+  | { state: "nowhere"; looked: number }
+  | { state: "hidden" }
+  | { state: "stopped" };
+
+export interface Looking {
+  looked: number;
+  wait: number | null;
+}
+
 export interface Settings {
   multi: boolean;
   close_old: boolean;
@@ -206,7 +223,12 @@ export const join = (
 export const follow = (userIds: number[], username: string, force: boolean) =>
   invoke<Busy[]>("follow", { userIds, username, force });
 export const loadServers = (place: string, fullest: boolean, cursor: string | null) =>
-  invoke<{ servers: Server[]; next: string | null }>("servers", { place, fullest, cursor });
+  invoke<ServerList>("servers", { place, fullest, cursor });
+export const findPlayer = (userIds: number[], place: string, username: string) =>
+  invoke<Found>("find_player", { userIds, place, username });
+export const stopSearch = () => invoke<void>("stop_search");
+export const copyServer = (place: string, jobId: string, link: boolean) =>
+  invoke<void>("copy_server", { place, jobId, link });
 export const hideNames = (hidden: boolean) => invoke<void>("hide_names", { hidden });
 export const terminate = (processIds: number[]) =>
   invoke<number>("terminate", { processIds });
@@ -255,7 +277,7 @@ export const loadGames = () => invoke<Games>("games");
 export const refreshGames = () => invoke<Games>("refresh_games");
 export const addFavorite = (text: string) => invoke<void>("add_favorite", { text });
 export const renameFavorite = (text: string, label: string) =>
-  invoke<void>("rename_favorite", { text, label });
+  invoke<string | null>("rename_favorite", { text, label });
 export const removeFavorite = (text: string) => invoke<void>("remove_favorite", { text });
 export const searchGames = (query: string) => invoke<Game[]>("search_games", { query });
 export const placeInfo = (text: string) => invoke<Game | null>("place_info", { text });
@@ -264,5 +286,7 @@ export const onLaunch = (react: (progress: Progress) => void) =>
   listen<Progress>("launch", (event) => react(event.payload));
 export const onImport = (react: (step: [number, number]) => void) =>
   listen<[number, number]>("import", (event) => react(event.payload));
+export const onSearch = (react: (looking: Looking) => void) =>
+  listen<Looking>("search", (event) => react(event.payload));
 export const onAccountsChanged = (react: () => void) => listen("accounts", react);
 export const onLocked = (react: () => void) => listen("locked", react);

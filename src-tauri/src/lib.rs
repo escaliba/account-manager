@@ -24,6 +24,7 @@ mod queue;
 mod ram;
 mod roblox;
 mod seal;
+mod servers;
 mod session;
 mod shape;
 mod signin;
@@ -60,7 +61,8 @@ use pictures::{Kind, Pictures};
 use prefs::{Game, Prefs, Saved, Settings};
 use queue::Queue;
 use ram::{Outcome, Source, Waiting};
-use roblox::{Roblox, ServerPage};
+use roblox::{Roblox, Server, ServerQuery};
+use servers::{Found, Search};
 use shape::Resizes;
 use signin::SignInFiles;
 use store::{Account, LockView, Store};
@@ -113,6 +115,13 @@ struct GameView {
 struct Games {
     favorites: Vec<GameView>,
     recent: Vec<GameView>,
+}
+
+#[derive(Serialize)]
+struct ServerList {
+    servers: Vec<Server>,
+    next: Option<String>,
+    wait: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -513,18 +522,67 @@ async fn free_and_busy<R: Runtime>(
 }
 
 #[tauri::command]
-async fn servers(
-    roblox: State<'_, Roblox>,
+async fn servers<R: Runtime>(
+    app: AppHandle<R>,
     place: String,
     fullest: bool,
     cursor: Option<String>,
-) -> Result<ServerPage> {
-    match target::parse_place(&place)? {
-        Destination::Ready(Target::Place { place_id, .. }) => {
-            roblox.servers(place_id, fullest, cursor.as_deref()).await
-        }
+) -> Result<ServerList> {
+    let ask = ServerQuery {
+        place_id: place_of(&place)?,
+        fullest,
+        with_full: false,
+        cursor: cursor.as_deref(),
+    };
+    match servers::page(&app, &ask).await {
+        Ok(page) => Ok(ServerList {
+            servers: page.servers,
+            next: page.next,
+            wait: None,
+        }),
+        Err(error) => Ok(ServerList {
+            wait: Some(servers::wait_of(&error).ok_or(error)?.as_secs()),
+            servers: Vec::new(),
+            next: cursor,
+        }),
+    }
+}
+
+fn place_of(text: &str) -> Result<u64> {
+    match target::parse_place(text)? {
+        Destination::Ready(Target::Place { place_id, .. }) => Ok(place_id),
         _ => Err(Error::BadPlace),
     }
+}
+
+#[tauri::command]
+async fn find_player<R: Runtime>(
+    app: AppHandle<R>,
+    user_ids: Vec<u64>,
+    place: String,
+    username: String,
+) -> Result<Found> {
+    servers::find(&app, &user_ids, place_of(&place)?, &username).await
+}
+
+#[tauri::command]
+fn stop_search(search: State<'_, Search>) {
+    search.stop();
+}
+
+#[tauri::command(async)]
+fn copy_server(place: String, job_id: String, link: bool) -> Result<()> {
+    if !target::is_job_id(&job_id) {
+        return Err(Error::BadJob);
+    }
+    let text = match link {
+        true => format!(
+            "https://www.roblox.com/games/start?placeId={}&gameInstanceId={job_id}",
+            place_of(&place)?
+        ),
+        false => job_id,
+    };
+    clipboard::copy(&text, false).map_err(Error::Clipboard)
 }
 
 #[tauri::command]
@@ -756,7 +814,7 @@ fn add_favorite(prefs: State<'_, Prefs>, text: String) -> Result<()> {
 }
 
 #[tauri::command]
-fn rename_favorite(prefs: State<'_, Prefs>, text: String, label: String) -> Result<()> {
+fn rename_favorite(prefs: State<'_, Prefs>, text: String, label: String) -> Result<Option<String>> {
     prefs.rename_favorite(&text, &label)
 }
 
@@ -839,6 +897,9 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         stop_launches,
         open_browser,
         servers,
+        find_player,
+        stop_search,
+        copy_server,
         hide_names,
         status,
         settings,
@@ -895,7 +956,7 @@ fn log_panics() {
 
 fn complain(problem: &str) {
     let text = HSTRING::from(problem);
-    unsafe { MessageBoxW(None, &text, w!("Accounts"), MB_ICONERROR) };
+    unsafe { MessageBoxW(None, &text, w!("Escaliba Account Manager"), MB_ICONERROR) };
 }
 
 pub fn run() {
@@ -941,6 +1002,7 @@ pub fn run() {
             app.manage(Resizes::default());
             app.manage(SignInFiles::new(&actions::roblox_folder(&handle)?));
             app.manage(Watch::default());
+            app.manage(Search::default());
             app.manage(Picked::default());
             app.manage(Waiting::default());
             app.manage(Updates::new(&handle));

@@ -317,6 +317,12 @@ option:is(:checked, :hover, :focus-visible) {
   background: linear-gradient(var(--bar), var(--ground));
 }
 
+.bar img {
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+}
+
 .bar span {
   flex: 1;
   color: var(--dim);
@@ -715,6 +721,34 @@ h3 {
   grid-template-columns: 62px minmax(0, 1fr) auto;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+
+.server .who {
+  flex-wrap: nowrap;
+}
+
+.server .who > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.server .who > i {
+  flex-shrink: 99;
+}
+
+.finder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 7px 6px;
+}
+
+.finder select {
+  width: 100%;
+}
+
+.finder button[type="submit"] {
+  grid-column: 2 / 4;
 }
 
 .picked {

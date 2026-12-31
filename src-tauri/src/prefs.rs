@@ -263,12 +263,12 @@ impl Prefs {
         })
     }
 
-    pub fn rename_favorite(&self, text: &str, label: &str) -> Result<()> {
+    pub fn rename_favorite(&self, text: &str, label: &str) -> Result<Option<String>> {
         let label = label.trim();
         self.0.edit(|saved| {
-            if let Some(game) = saved.favorites.iter_mut().find(|it| it.text == text) {
-                game.label = (!label.is_empty()).then(|| label.to_owned());
-            }
+            let game = saved.favorites.iter_mut().find(|it| it.text == text)?;
+            let label = (!label.is_empty()).then(|| label.to_owned());
+            std::mem::replace(&mut game.label, label)
         })
     }
 
@@ -349,7 +349,7 @@ mod tests {
         let prefs = prefs(&folder);
         prefs.add_favorite(LINK).unwrap();
         prefs.remember(LINK).unwrap();
-        prefs.rename_favorite(LINK, " Dungeon ").unwrap();
+        assert_eq!(prefs.rename_favorite(LINK, " Dungeon ").unwrap(), None);
         let mut found = prefs.get().unwrap().unique();
         assert_eq!(found.len(), 1);
         found[0].name = Some("Crossroads".into());
@@ -357,7 +357,8 @@ mod tests {
         let saved = prefs.get().unwrap();
         assert_eq!(saved.favorites[0].title(), "Dungeon");
         assert_eq!(saved.recent[0].title(), "Crossroads");
-        prefs.rename_favorite(LINK, "").unwrap();
+        let before = prefs.rename_favorite(LINK, "").unwrap();
+        assert_eq!(before.as_deref(), Some("Dungeon"));
         assert_eq!(prefs.get().unwrap().favorites[0].title(), "Crossroads");
         prefs.remove_favorite(LINK).unwrap();
         assert!(prefs.get().unwrap().favorites.is_empty());
