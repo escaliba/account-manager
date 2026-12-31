@@ -325,7 +325,11 @@ option:is(:checked, :hover, :focus-visible) {
 
 .bar span {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
   color: var(--dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .bar button {
@@ -1051,9 +1055,14 @@ h4 {
   margin-top: 16px;
 }
 
+.always {
+  flex: none;
+  margin-top: 12px;
+}
+
 .themes .actions {
   flex: none;
-  margin-top: 16px;
+  margin-top: 12px;
 }
 
 .themes .actions .step {

@@ -249,6 +249,8 @@ impl Prefs {
                 saved.recent = other.recent;
                 saved.looks.chosen = looks.chosen;
                 saved.looks.ground = looks.ground;
+                saved.looks.title = looks.title;
+                saved.looks.size = looks.size;
             }
         })
     }

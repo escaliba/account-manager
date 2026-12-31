@@ -41,6 +41,37 @@ pub fn restore<R: Runtime>(window: &WebviewWindow<R>, shape: Shape) -> tauri::Re
     Ok(())
 }
 
+pub fn at_least<R: Runtime>(window: &WebviewWindow<R>, scale: f64) -> tauri::Result<()> {
+    let windows = &window.app_handle().config().app.windows;
+    let least = windows
+        .first()
+        .and_then(|it| it.min_width.zip(it.min_height));
+    let Some((width, height)) = least else {
+        return Ok(());
+    };
+    let factor = window.scale_factor()?;
+    let mut least = LogicalSize::new(width * scale, height * scale);
+    if let Some(monitor) = window.current_monitor()? {
+        let room: LogicalSize<f64> = monitor.work_area().size.to_logical(factor);
+        least.width = least.width.min(room.width);
+        least.height = least.height.min(room.height);
+    }
+    window.set_min_size(Some(least))?;
+    if window.is_maximized()? || window.is_minimized()? {
+        return Ok(());
+    }
+    let now: LogicalSize<f64> = window.inner_size()?.to_logical(factor);
+    if now.width + 1.0 > least.width && now.height + 1.0 > least.height {
+        return Ok(());
+    }
+    let shape = Shape {
+        width: now.width.max(least.width),
+        height: now.height.max(least.height),
+        maximized: false,
+    };
+    restore(window, shape)
+}
+
 fn inside(
     at: PhysicalPosition<i32>,
     size: PhysicalSize<u32>,

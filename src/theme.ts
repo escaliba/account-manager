@@ -20,6 +20,15 @@ export const FONTS: Record<string, string> = {
 
 export const ROUNDEST = 12;
 
+export const TITLE = "Escaliba Account Manager";
+
+export const SIZES = [
+  [90, "Small"],
+  [100, "Normal"],
+  [110, "Large"],
+  [125, "Largest"],
+] as const;
+
 export const DEFAULT: Theme = {
   id: "clumsy",
   name: "Default",

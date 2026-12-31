@@ -8,6 +8,8 @@ use crate::error::{Error, Result};
 const MOST_THEMES: usize = 50;
 const LONGEST_NAME: usize = 40;
 const ROUNDEST: u8 = 12;
+const SIZES: [u16; 4] = [90, 100, 110, 125];
+const USUAL_SIZE: u16 = 100;
 const HIGHLIGHT: &str = "#0078d7";
 
 pub fn windows_is_light() -> bool {
@@ -68,12 +70,26 @@ impl Default for Theme {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Looks {
     pub chosen: String,
     pub ground: String,
     pub own: Vec<Theme>,
+    pub title: String,
+    pub size: u16,
+}
+
+impl Default for Looks {
+    fn default() -> Self {
+        Self {
+            chosen: String::new(),
+            ground: String::new(),
+            own: Vec::new(),
+            title: String::new(),
+            size: USUAL_SIZE,
+        }
+    }
 }
 
 impl Looks {
@@ -95,7 +111,16 @@ impl Looks {
         }
         let own = self.own.into_iter().map(Theme::checked);
         self.own = own.collect::<Result<_>>()?;
+        let title = self.title.trim().chars().filter(|it| !it.is_control());
+        self.title = title.take(LONGEST_NAME).collect();
+        if !SIZES.contains(&self.size) {
+            self.size = USUAL_SIZE;
+        }
         Ok(self)
+    }
+
+    pub fn scale(&self) -> f64 {
+        f64::from(self.size) / f64::from(USUAL_SIZE)
     }
 
     pub fn add(&mut self, themes: Vec<Theme>) {
@@ -280,12 +305,18 @@ mod tests {
         let looks = Looks {
             ground: "#f0f0f0".into(),
             own: vec![long, Theme::default()],
+            title: format!(" My\nalts{}", "é".repeat(90)),
+            size: 700,
             ..Looks::default()
         };
         let tidy = looks.checked().unwrap();
         assert_eq!(tidy.own[0].name.chars().count(), LONGEST_NAME);
         assert_eq!((tidy.own[0].radius, &*tidy.own[1].name), (12, "My theme"));
         assert_eq!(tidy.ground(), Some(Color(240, 240, 240, 255)));
+        assert!(tidy.title.starts_with("Myaltsé") && tidy.title.chars().count() == LONGEST_NAME);
+        assert_eq!(tidy.scale(), 1.0);
+        let old: Looks = serde_json::from_str("{\"chosen\":\"ram\"}").unwrap();
+        assert_eq!((old.scale(), &*old.title), (1.0, ""));
         let many = vec![Theme::default(); MOST_THEMES + 1];
         let many = Looks { own: many, ..tidy };
         assert!(many.checked().is_err());

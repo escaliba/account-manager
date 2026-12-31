@@ -1,11 +1,12 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { type Looks, type Theme, copyTheme, pasteTheme } from "./api";
 import { type Point, ThemeMenu } from "./Menu";
-import { DEFAULT, PRESETS, chosenOf, shades } from "./theme";
+import { DEFAULT, PRESETS, SIZES, TITLE, chosenOf, shades } from "./theme";
 import { ThemeEditor } from "./ThemeEditor";
 import { useSure } from "./useSure";
 
 const MOST_THEMES = 50;
+const LONGEST_TITLE = 40;
 
 interface Props {
   looks: Looks;
@@ -191,6 +192,35 @@ export function ThemesTab({ looks, onLooks }: Props) {
             {key("Import", bring, "From your clipboard, RAM themes work too")}
           </>
         )}
+      </div>
+      <div className="always">
+        <div className="row wide">
+          <label htmlFor="text-size">Text size</label>
+          <select
+            id="text-size"
+            className="long"
+            value={looks.size}
+            onChange={(event) => onLooks({ ...looks, size: Number(event.target.value) })}
+          >
+            {SIZES.map(([size, label]) => (
+              <option key={size} value={size}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="row wide">
+          <label htmlFor="app-title">Title</label>
+          <input
+            id="app-title"
+            className="long"
+            value={looks.title}
+            placeholder={TITLE}
+            maxLength={LONGEST_TITLE}
+            spellCheck={false}
+            onChange={(event) => onLooks({ ...looks, title: event.target.value }, true)}
+          />
+        </div>
       </div>
       {menu && (
         <ThemeMenu

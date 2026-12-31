@@ -745,10 +745,23 @@ fn save_looks<R: Runtime>(
     looks: Looks,
 ) -> Result<()> {
     let looks = looks.checked()?;
-    let ground = looks.ground();
-    prefs.save_looks(looks)?;
-    let _ = window.set_background_color(ground);
+    prefs.save_looks(looks.clone())?;
+    dress(&window, &looks);
     Ok(())
+}
+
+fn dress<R: Runtime>(window: &WebviewWindow<R>, looks: &Looks) {
+    let usual = window.app_handle().config().app.windows.first();
+    let title = match looks.title.is_empty() {
+        true => usual.map_or("", |it| &it.title),
+        false => &looks.title,
+    };
+    let _ = window.set_title(title);
+    if let Some(ground) = looks.ground() {
+        let _ = window.set_background_color(Some(ground));
+    }
+    let _ = window.set_zoom(looks.scale());
+    let _ = shape::at_least(window, looks.scale());
 }
 
 #[tauri::command(async)]
@@ -982,7 +995,7 @@ pub fn run() {
                 let _ = prefs.save_looks(Looks::for_new(theme::windows_is_light()));
             }
             let (settings, shape) = (prefs.settings(), prefs.window());
-            let ground = prefs.looks().ground();
+            let looks = prefs.looks();
             journal::note(format!(
                 "Escaliba Account Manager {}, Windows build {}, WebView2 {}",
                 app.package_info().version,
@@ -1013,12 +1026,10 @@ pub fn run() {
             spawn(watch::run(handle.clone()));
             spawn(update::run(handle.clone()));
             if let Some(window) = app.get_webview_window("main") {
-                if ground.is_some() {
-                    let _ = window.set_background_color(ground);
-                }
                 if let Some(shape) = shape {
                     let _ = shape::restore(&window, shape);
                 }
+                dress(&window, &looks);
                 // the page shows the window once it's drawn, this is for when it can't
                 spawn(async move {
                     sleep(Duration::from_secs(4)).await;

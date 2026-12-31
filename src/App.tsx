@@ -73,7 +73,7 @@ import {
 } from "./Menu";
 import { ServersView } from "./ServersView";
 import { SettingsView } from "./SettingsView";
-import { chosenOf, wear } from "./theme";
+import { TITLE, chosenOf, wear } from "./theme";
 import { TitleBar } from "./TitleBar";
 import { Unlock, UnlockDialog } from "./Unlock";
 import { useActivity } from "./useActivity";
@@ -95,7 +95,7 @@ const NO_LOCK: Lock = {
   hello: false,
 };
 const NO_LAYOUT: Layout = { order: [], folded: [] };
-const NO_LOOKS: Looks = { chosen: "", ground: "", own: [] };
+const NO_LOOKS: Looks = { chosen: "", ground: "", own: [], title: "", size: 100 };
 const OLD_FOLDED = "folded-groups";
 const SECRETS: Detail[] = ["password", "login", "cookie"];
 
@@ -765,6 +765,7 @@ export default function App() {
   return (
     <>
       <TitleBar
+        title={looks.title.trim() || TITLE}
         locked={stage !== "open"}
         groupsLocked={guard.locked && !guard.whole_app && guard.groups.length > 0}
         hidden={hidden}

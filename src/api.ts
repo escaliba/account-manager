@@ -85,6 +85,8 @@ export interface Looks {
   chosen: string;
   ground: string;
   own: Theme[];
+  title: string;
+  size: number;
 }
 
 export interface Status {
