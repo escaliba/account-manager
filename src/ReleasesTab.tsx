@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import changelog from "../CHANGELOG.md?raw";
-import { type Update, checkUpdate, installUpdate, loadUpdate } from "./api";
+import { type Update, checkUpdate, installUpdate, loadUpdate, openGithub } from "./api";
 
 const LOOK_EVERY = 500;
 
@@ -80,6 +80,9 @@ export function ReleasesTab({ automatic, installsItself, playing, onError }: Pro
           <i>{describe(update)}</i>
         </span>
         <span className="tools">
+          <button type="button" onClick={() => void openGithub().catch(onError)}>
+            GitHub
+          </button>
           {state === "ready" ? (
             <button
               type="button"

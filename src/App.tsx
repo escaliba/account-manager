@@ -105,6 +105,7 @@ interface Taken {
 
 interface Asking {
   then: () => Promise<void>;
+  to?: string;
 }
 
 interface Notice {
@@ -817,9 +818,11 @@ export default function App() {
               <ImportPanel
                 open={importing}
                 hidden={hidden}
+                locked={guard.locked}
                 notice={message}
                 onAdded={added}
                 onBrought={brought}
+                onUnlock={(then) => setAsking({ then: () => begin().then(then), to: "import" })}
                 onError={complain}
                 onClose={closeImport}
               />
@@ -850,6 +853,7 @@ export default function App() {
           <div className="side">
             <section className="play">
               <form
+                id="join"
                 onSubmit={(event) => {
                   event.preventDefault();
                   launch(chosen.map((account) => account.user_id));
@@ -927,37 +931,6 @@ export default function App() {
                     Servers
                   </button>
                 </div>
-                {taken && (
-                  <div className="taken">
-                    <p role="alert">{question(taken.busy)}</p>
-                    <div className="keys">
-                      <button type="button" onClick={() => setTaken(null)}>
-                        Don't join
-                      </button>
-                      <button type="button" className="final" onClick={taken.force}>
-                        Join anyway
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {(!taken || stoppable) && (
-                  <div className="tools">
-                    {!taken && (
-                      <button type="submit" className="main" disabled={busy === "join"}>
-                        {chosen.length > 1 ? `Join with ${chosen.length}` : "Join"}
-                      </button>
-                    )}
-                    {stoppable && (
-                      <button
-                        type="button"
-                        title="Cancel the accounts that haven't launched yet"
-                        onClick={() => void stopLaunches()}
-                      >
-                        Cancel
-                      </button>
-                    )}
-                  </div>
-                )}
               </form>
               <form className="tools" onSubmit={submitFollow}>
                 <input
@@ -976,6 +949,37 @@ export default function App() {
                   Follow
                 </button>
               </form>
+              {taken && (
+                <div className="taken">
+                  <p role="alert">{question(taken.busy)}</p>
+                  <div className="keys">
+                    <button type="button" onClick={() => setTaken(null)}>
+                      Don't join
+                    </button>
+                    <button type="button" className="final" onClick={taken.force}>
+                      Join anyway
+                    </button>
+                  </div>
+                </div>
+              )}
+              {(!taken || stoppable) && (
+                <div className="tools">
+                  {!taken && (
+                    <button type="submit" form="join" className="main" disabled={busy === "join"}>
+                      {chosen.length > 1 ? `Join with ${chosen.length}` : "Join"}
+                    </button>
+                  )}
+                  {stoppable && (
+                    <button
+                      type="button"
+                      title="Cancel the accounts that haven't launched yet"
+                      onClick={() => void stopLaunches()}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              )}
             </section>
             <Details
               accounts={picked}
@@ -1042,9 +1046,11 @@ export default function App() {
           title={
             guard.groups.length === 0
               ? "App password"
-              : guard.groups.length === 1
-                ? `Unlock ${guard.groups[0].name}`
-                : `Unlock ${guard.groups.length} groups`
+              : `Unlock ${
+                  guard.groups.length === 1
+                    ? guard.groups[0].name
+                    : `${guard.groups.length} groups`
+                }${asking.to ? ` to ${asking.to}` : ""}`
           }
           pin={guard.hello}
           onUnlocked={unlocked}

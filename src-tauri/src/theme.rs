@@ -78,13 +78,14 @@ pub struct Looks {
 
 impl Looks {
     pub fn for_new(light: bool) -> Self {
-        match light {
-            true => Self {
-                chosen: "clumsy".into(),
-                ground: "#f0f0f0".into(),
-                ..Self::default()
-            },
-            false => Self::default(),
+        let (chosen, ground) = match light {
+            true => ("clumsy", "#f0f0f0"),
+            false => ("ram", "#292929"),
+        };
+        Self {
+            chosen: chosen.into(),
+            ground: ground.into(),
+            ..Self::default()
         }
     }
 

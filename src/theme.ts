@@ -20,58 +20,41 @@ export const FONTS: Record<string, string> = {
 
 export const ROUNDEST = 12;
 
-export const DARK: Theme = {
-  id: "dark",
-  name: "Dark",
-  window: "#0b0b0c",
-  list: "#070708",
-  fields: "#070708",
-  buttons: "#101012",
-  text: "#dcdce0",
-  dim: "#9c9ca4",
-  lines: "#1f1f20",
-  accent: "#dcdce0",
-  radius: 3,
-  classic: false,
-  boxed: false,
-  font: "Segoe UI",
+export const DEFAULT: Theme = {
+  id: "clumsy",
+  name: "Default",
+  window: "#f0f0f0",
+  list: "#ffffff",
+  fields: "#ffffff",
+  buttons: "#e4e4e4",
+  text: "#000000",
+  dim: "#5c5c5c",
+  lines: "#bcbcbc",
+  accent: "#0078d7",
+  radius: 2,
+  classic: true,
+  boxed: true,
+  font: "Tahoma",
 };
 
-export const PRESETS: Theme[] = [
-  {
-    id: "clumsy",
-    name: "Default",
-    window: "#f0f0f0",
-    list: "#ffffff",
-    fields: "#ffffff",
-    buttons: "#e4e4e4",
-    text: "#000000",
-    dim: "#5c5c5c",
-    lines: "#bcbcbc",
-    accent: "#0078d7",
-    radius: 2,
-    classic: true,
-    boxed: true,
-    font: "Tahoma",
-  },
-  DARK,
-  {
-    id: "ram",
-    name: "RAM",
-    window: "#292929",
-    list: "#1e1f28",
-    fields: "#3a3a3a",
-    buttons: "#292929",
-    text: "#ffffff",
-    dim: "#b4b4b4",
-    lines: "#454545",
-    accent: "#0078d7",
-    radius: 0,
-    classic: true,
-    boxed: false,
-    font: "Microsoft Sans Serif",
-  },
-];
+const RAM: Theme = {
+  id: "ram",
+  name: "RAM",
+  window: "#292929",
+  list: "#1e1f28",
+  fields: "#3a3a3a",
+  buttons: "#292929",
+  text: "#ffffff",
+  dim: "#b4b4b4",
+  lines: "#454545",
+  accent: "#0078d7",
+  radius: 0,
+  classic: true,
+  boxed: false,
+  font: "Microsoft Sans Serif",
+};
+
+export const PRESETS = [DEFAULT, RAM];
 
 type Rgb = [number, number, number];
 const BLACK = "#000000";
@@ -200,15 +183,15 @@ export function adjustsText(theme: Theme): boolean {
   );
 }
 
+// up to 0.15.1 there was a Dark theme, whoever had it gets the other dark one
 export const chosenOf = (looks: Looks) =>
-  [...PRESETS, ...looks.own].find((it) => it.id === looks.chosen) ?? DARK;
+  [...PRESETS, ...looks.own].find((it) => it.id === looks.chosen) ?? RAM;
 
 export function wear(theme: Theme) {
   const root = document.documentElement;
   root.removeAttribute("style");
   root.toggleAttribute("data-classic", theme.classic);
   root.toggleAttribute("data-boxed", theme.boxed);
-  if (theme.id === DARK.id) return;
   for (const [name, value] of Object.entries(shades(theme))) root.style.setProperty(name, value);
   root.style.colorScheme = isDark(theme.window) ? "dark" : "light";
 }

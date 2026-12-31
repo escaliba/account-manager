@@ -1,3 +1,9 @@
+## 0.15.2 (2026-12-31)
+- Join is below the username and Follow
+- From RAM asks for your password first when a group is locked
+- A GitHub button on this page
+- The Dark theme is gone, whoever used it gets RAM
+
 ## 0.15.1 (2026-12-31)
 - New key for updates. Coming from an older version, run this setup once yourself
 

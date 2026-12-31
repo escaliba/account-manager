@@ -16,9 +16,11 @@ const RAM_FILE = /\.json(\.\w+)?$/i;
 interface Props {
   open: boolean;
   hidden: boolean;
+  locked: boolean;
   notice: ReactNode;
   onAdded: (accounts: Account[]) => Promise<void>;
   onBrought: (added: number, known: number) => Promise<void>;
+  onUnlock: (then: () => Promise<void>) => void;
   onError: (error: unknown) => void;
   onClose: () => void;
 }
@@ -34,7 +36,7 @@ function explain(failed: Report["failed"]): string[] {
 }
 
 export function ImportPanel(props: Props) {
-  const { open, hidden, notice, onAdded, onBrought, onError, onClose } = props;
+  const { open, hidden, locked, notice, onAdded, onBrought, onUnlock, onError, onClose } = props;
   const [text, setText] = useState("");
   const [reasons, setReasons] = useState<string[]>([]);
   const [progress, setProgress] = useState<[number, number] | null>(null);
@@ -64,8 +66,7 @@ export function ImportPanel(props: Props) {
     return () => void steps.then((stop) => stop());
   }, []);
 
-  const bring = async (read: () => Promise<Brought | null>) => {
-    if (busy) return;
+  const take = async (read: () => Promise<Brought | null>) => {
     setReading(true);
     setReasons([]);
     try {
@@ -80,6 +81,12 @@ export function ImportPanel(props: Props) {
     } finally {
       setReading(false);
     }
+  };
+
+  const bring = async (read: () => Promise<Brought | null>) => {
+    if (busy) return;
+    if (locked) onUnlock(() => take(read));
+    else await take(read);
   };
 
   const submit = async (event: FormEvent) => {

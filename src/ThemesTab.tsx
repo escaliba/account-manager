@@ -1,7 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { type Looks, type Theme, copyTheme, pasteTheme } from "./api";
 import { type Point, ThemeMenu } from "./Menu";
-import { DARK, PRESETS, chosenOf, shades } from "./theme";
+import { DEFAULT, PRESETS, chosenOf, shades } from "./theme";
 import { ThemeEditor } from "./ThemeEditor";
 import { useSure } from "./useSure";
 
@@ -91,7 +91,7 @@ export function ThemesTab({ looks, onLooks }: Props) {
     ask();
   };
   const remove = (it: Theme) => {
-    const chosen = it.id === theme.id ? DARK.id : looks.chosen;
+    const chosen = it.id === theme.id ? DEFAULT.id : looks.chosen;
     choose({ ...looks, chosen, own: looks.own.filter((other) => other.id !== it.id) });
     setNote({ text: `Removed ${it.name}`, failed: false });
   };

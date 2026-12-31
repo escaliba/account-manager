@@ -228,6 +228,7 @@ export const readLog = (total: number) =>
   invoke<{ total: number; lines: string[] }>("read_log", { total });
 export const copyLog = () => invoke<void>("copy_log");
 export const joinDiscord = () => invoke<void>("join_discord");
+export const openGithub = () => invoke<void>("open_github");
 export const openFolder = (folder: "app" | "roblox_logs") =>
   invoke<void>("open_folder", { folder });
 

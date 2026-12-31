@@ -59,6 +59,7 @@
     "allow-copy-log",
     "allow-open-folder",
     "allow-join-discord",
+    "allow-open-github",
     "allow-save-backup",
     "allow-pick-backup",
     "allow-restore-backup",

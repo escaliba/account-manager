@@ -36,7 +36,7 @@ pub enum Error {
     NotInGame(String),
     #[error("Roblox didn't say where they are")]
     NoPresence,
-    #[error("Locked, enter your password first")]
+    #[error("The app or a group is locked, unlock it first")]
     Locked,
     #[error("{0} is locked, unlock it first")]
     GroupLocked(String),

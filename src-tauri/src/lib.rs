@@ -636,6 +636,11 @@ fn join_discord() -> Result<()> {
 }
 
 #[tauri::command(async)]
+fn open_github() -> Result<()> {
+    launch::open(h!("https://github.com/escaliba/account-manager")).map_err(Error::Browser)
+}
+
+#[tauri::command(async)]
 fn save_backup<R: Runtime>(window: WebviewWindow<R>, password: String) -> Result<Option<usize>> {
     backup::save(&window, &password)
 }
@@ -852,6 +857,7 @@ fn with_commands<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         copy_log,
         open_folder,
         join_discord,
+        open_github,
         save_backup,
         pick_backup,
         restore_backup,
